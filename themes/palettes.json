@@ -1,0 +1,103 @@
+{
+  "version": "2.0.0",
+  "about": "CineFlow v2.0 curated commercial-safe design palettes with WCAG-verified contrast and SIL OFL 1.1 typography.",
+  "fonts": {
+    "DM Serif Display":  { "file": "DMSerifDisplay-Regular.ttf", "weight": "400",     "fallback": "Georgia, serif" },
+    "Playfair Display":  { "file": "PlayfairDisplay-VF.ttf",     "weight": "400 800", "fallback": "Georgia, serif" },
+    "Plus Jakarta Sans": { "file": "PlusJakartaSans-VF.ttf",     "weight": "300 800", "fallback": "system-ui, sans-serif" },
+    "Space Grotesk":     { "file": "SpaceGrotesk-VF.ttf",        "weight": "400 700", "fallback": "system-ui, sans-serif" },
+    "JetBrains Mono":    { "file": "JetBrainsMono-VF.ttf",       "weight": "400 700", "fallback": "ui-monospace, monospace" }
+  },
+  "palettes": {
+    "studio-ceramic": {
+      "mood": "Architectural warm ceramic white, deep carbon ink, precision laser crimson & indigo blackbody optics",
+      "color": {
+        "ground":  "#f2f0ec",
+        "deep":    "#e4e1da",
+        "surface": "#ffffff",
+        "hairline":"#dad7cf",
+        "mute":    "#76736c",
+        "ink":     "#141416",
+        "accent":  "#e83828",
+        "accent2": "#4f46e5"
+      },
+      "type": {
+        "display": { "face": "DM Serif Display",  "weight": 400, "tracking": -0.015 },
+        "body":    { "face": "Plus Jakarta Sans", "weight": 500, "tracking": -0.015 },
+        "mono":    { "face": "JetBrains Mono",    "weight": 500, "tracking": 0.02 }
+      }
+    },
+    "obsidian-optics": {
+      "mood": "Deep optical obsidian field, alabaster type, incandescent amber-crimson focal highlight",
+      "color": {
+        "ground":  "#0f1014",
+        "deep":    "#07080a",
+        "surface": "#181a21",
+        "hairline":"#2a2d38",
+        "mute":    "#8c90a0",
+        "ink":     "#f4f2ed",
+        "accent":  "#ff5733",
+        "accent2": "#38bdf8"
+      },
+      "type": {
+        "display": { "face": "Space Grotesk",     "weight": 600, "tracking": -0.03 },
+        "body":    { "face": "Plus Jakarta Sans", "weight": 450, "tracking": -0.01 },
+        "mono":    { "face": "JetBrains Mono",    "weight": 400, "tracking": 0.02 }
+      }
+    },
+    "atelier-linen": {
+      "mood": "Editorial warm linen paper, espresso charcoal ink, terracotta copper glow",
+      "color": {
+        "ground":  "#f9f6f0",
+        "deep":    "#ede6da",
+        "surface": "#fffdf9",
+        "hairline":"#dfd6c8",
+        "mute":    "#7a6f62",
+        "ink":     "#211a14",
+        "accent":  "#d95326",
+        "accent2": "#2563eb"
+      },
+      "type": {
+        "display": { "face": "Playfair Display",  "weight": 500, "tracking": -0.02 },
+        "body":    { "face": "Plus Jakarta Sans", "weight": 500, "tracking": -0.01 },
+        "mono":    { "face": "JetBrains Mono",    "weight": 400, "tracking": 0.01 }
+      }
+    },
+    "cobalt-blueprint": {
+      "mood": "Precision engineering cobalt poster field, crisp white typography, high-contrast tungsten gold",
+      "color": {
+        "ground":  "#1e3a8a",
+        "deep":    "#13265c",
+        "surface": "#1d4ed8",
+        "hairline":"#3b62cc",
+        "mute":    "#b8cbff",
+        "ink":     "#ffffff",
+        "accent":  "#fbbf24",
+        "accent2": "#fb7185"
+      },
+      "type": {
+        "display": { "face": "Space Grotesk",     "weight": 700, "tracking": -0.025 },
+        "body":    { "face": "Plus Jakarta Sans", "weight": 500, "tracking": -0.01 },
+        "mono":    { "face": "JetBrains Mono",    "weight": 500, "tracking": 0.02 }
+      }
+    },
+    "titanium-slate": {
+      "mood": "Brushed cool light titanium grey, matte black typography, cobalt & emerald precision indicators",
+      "color": {
+        "ground":  "#e8ebef",
+        "deep":    "#d8dde4",
+        "surface": "#f9fafb",
+        "hairline":"#cfd6df",
+        "mute":    "#667080",
+        "ink":     "#111418",
+        "accent":  "#2563eb",
+        "accent2": "#059669"
+      },
+      "type": {
+        "display": { "face": "Space Grotesk",     "weight": 600, "tracking": -0.025 },
+        "body":    { "face": "Plus Jakarta Sans", "weight": 500, "tracking": -0.01 },
+        "mono":    { "face": "JetBrains Mono",    "weight": 500, "tracking": 0.01 }
+      }
+    }
+  }
+}
