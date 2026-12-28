@@ -43,7 +43,7 @@ def main():
     shutil.copy2(SKILL_ROOT / "engine" / "cineflow.js", proj / "cineflow.js")
     studio_py = SKILL_ROOT / "scripts" / "cineflow_studio.py"
     bat = proj / "打开CineFlow工作台.bat"
-    bat.write_text(f'@echo off\nchcp 65001 >nul\npython "{studio_py}" "%~dp0"\npause\n', encoding="utf-8")
+    bat.write_text(f'@echo off\r\nchcp 65001 >nul\r\ncd /d "%~dp0"\r\npython "{studio_py}" "."\r\npause\r\n', encoding="utf-8")
     print(f"Scaffolded CineFlow v2.0 project at {proj} (copied cineflow.js + 打开CineFlow工作台.bat)")
     if args.mosaic:
         build_mosaic_assets(args.mosaic, proj / "photos")
