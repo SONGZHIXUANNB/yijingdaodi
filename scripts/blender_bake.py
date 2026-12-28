@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+"""
+blender_bake.py — CineFlow v2.1 Hardware-Adaptive Blender 3D Optical Baker, Lookdev & Cache Manager.
+
+Features:
+- `--lookdev`: renders ONLY 3 keyframes (start / mid / end) per 3D shot in seconds and stitches
+  `<project_dir>/blender/lookdev.png` for Gate 2 visual sign-off before full sequence baking!
+- `--aspect 16:9 | 9:16`: supports both horizontal keynote films and vertical short-form reels.
+- Smart SHA256 content-hash cache: 0.0s rebuild when editing text/colors/pacing without changing 3D inputs.
+- Auto-discovers Blender 4.2+/5.x and switches between RTX OptiX/CUDA Cycles and EEVEE cleanly.
+- Emits `<project_dir>/blender/blender_assets.js` (`window.CF_BLENDER`) for zero-CORS `file://` loading.
+
+Usage:
+  # Gate 2: ultra-fast 3-frame lookdev contact sheet before full animation bake
+  python blender_bake.py <project_dir> --plan blender/bake_plan.json --lookdev
+
+  # Gate 3: fast draft sequence bake
+  python blender_bake.py <project_dir> --plan blender/bake_plan.json --quality draft
+
+  # Gate 4: 1080p Studio or 4K Master bake
+  python blender_bake.py <project_dir> --plan blender/bake_plan.json --quality studio
+
+  # Single bespoke shot (including hero_3d_type or silk_ribbon)
+  python blender_bake.py <project_dir> --id title_3d --preset hero_3d_type --text "光" --aspect 9:16 --lookdev
+"""
+import argparse
+import glob
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import time
+from PIL import Image, ImageDraw
+
+SKILL_ROOT = pathlib.Path(__file__).resolve().parent.parent
+PRESETS_SCRIPT = SKILL_ROOT / "scripts" / "blender_presets.py"
+PALETTES_JSON = SKILL_ROOT / "themes" / "palettes.json"
+
+ALL_PRESETS = [
+    "prism_refract",
+    "monolith_stage",
+    "portal_corridor",
+    "kinetic_sculpture",
+    "hero_3d_type",
+    "silk_ribbon",
+]
+
+
+def resolve_resolution(quality, aspect):
+    base = {"draft": (960, 540), "studio": (1920, 1080), "master": (3840, 2160)}.get(quality, (960, 540))
+    return (base[1], base[0]) if aspect == "9:16" else base
+
+
+def find_blender():
+    exe = shutil.which("blender")
+    if exe:
+        return exe
+    candidates = sorted(
+        glob.glob(r"C:\Program Files\Blender Foundation\Blender *\blender.exe"),
+        reverse=True,
+    )
+    for c in candidates:
+        if os.path.exists(c):
+            return c
+    if sys.platform == "darwin":
+        mac_bin = "/Applications/Blender.app/Contents/MacOS/Blender"
+        if os.path.exists(mac_bin):
+            return mac_bin
+    raise SystemExit(
+        "ERROR: Blender executable not found in PATH or C:\\Program Files\\Blender Foundation\\.\n"
+        "Please install Blender 4.2+ / 5.x first."
+    )
+
+
+def load_palette_bg_rgb(palette_name):
+    try:
+        db = json.loads(PALETTES_JSON.read_text(encoding="utf-8"))
+        hx = db["palettes"][palette_name]["color"]["ground"].lstrip("#")
+        return tuple(int(hx[i:i + 2], 16) for i in (0, 2, 4))
+    except Exception:
+        return (18, 20, 26)
+
+
+def compute_shot_hash(shot, palettes_json_path):
+    h = hashlib.sha256()
+    payload = {
+        "preset": shot.get("preset"),
+        "custom_script": shot.get("custom_script"),
+        "text": shot.get("text"),
+        "palette": shot.get("palette", "studio-ceramic"),
+        "aspect": shot.get("aspect", "16:9"),
+        "quality": shot.get("quality", "draft"),
+        "engine": shot.get("engine", "auto"),
+        "width": shot.get("width"),
+        "height": shot.get("height"),
+        "fps": shot.get("fps", 30),
+        "frames": shot.get("frames", 45),
+        "transparent": bool(shot.get("transparent", True)),
+        "presets_mtime": int(PRESETS_SCRIPT.stat().st_mtime),
+        "palettes_mtime": int(pathlib.Path(palettes_json_path).stat().st_mtime),
+    }
+    if shot.get("asset") and os.path.exists(shot["asset"]):
+        st = os.stat(shot["asset"])
+        payload["asset_sig"] = f"{os.path.abspath(shot['asset'])}:{st.st_size}:{int(st.st_mtime)}"
+    if shot.get("custom_script") and os.path.exists(shot["custom_script"]):
+        st = os.stat(shot["custom_script"])
+        payload["custom_sig"] = f"{os.path.abspath(shot['custom_script'])}:{st.st_size}:{int(st.st_mtime)}"
+    h.update(json.dumps(payload, sort_keys=True).encode("utf-8"))
+    return h.hexdigest()[:16]
+
+
+def write_blender_assets_js(project_dir):
+    blender_root = project_dir / "blender"
+    manifests = {}
+    if blender_root.exists():
+        for mf in sorted(blender_root.glob("*/manifest.json")):
+            try:
+                data = json.loads(mf.read_text(encoding="utf-8"))
+                shot_id = data.get("id") or mf.parent.name
+                manifests[shot_id] = data
+            except Exception:
+                pass
+    js_path = blender_root / "blender_assets.js"
+    blender_root.mkdir(parents=True, exist_ok=True)
+    js_path.write_text(
+        "// Auto-generated by CineFlow blender_bake.py — loaded synchronously by comp.html\n"
+        "window.CF_BLENDER = " + json.dumps(manifests, ensure_ascii=False, separators=(",", ":")) + ";\n",
+        encoding="utf-8",
+    )
+    print(f"[blender_bake] Updated {js_path} ({len(manifests)} shot(s): {', '.join(manifests.keys()) or 'none'})")
+
+
+def normalize_shot(project_dir, shot, default_aspect="16:9"):
+    quality = shot.get("quality", "draft")
+    aspect = shot.get("aspect", default_aspect)
+    default_w, default_h = resolve_resolution(quality, aspect)
+    width = int(shot.get("width") or default_w)
+    height = int(shot.get("height") or default_h)
+    fps = int(shot.get("fps") or 30)
+    frames = int(shot.get("frames") or 45)
+    transparent = bool(shot.get("transparent", True))
+    palette = shot.get("palette", "studio-ceramic")
+    engine = shot.get("engine", "auto")
+
+    asset = shot.get("asset")
+    if asset and not os.path.isabs(asset):
+        cand = project_dir / asset
+        if cand.exists():
+            asset = str(cand.resolve())
+    custom_script = shot.get("custom_script")
+    if custom_script and not os.path.isabs(custom_script):
+        cand = project_dir / custom_script
+        if cand.exists():
+            custom_script = str(cand.resolve())
+
+    return {
+        **shot,
+        "aspect": aspect,
+        "quality": quality,
+        "width": width,
+        "height": height,
+        "fps": fps,
+        "frames": frames,
+        "transparent": transparent,
+        "palette": palette,
+        "engine": engine,
+        "asset": asset,
+        "custom_script": custom_script,
+    }
+
+
+def run_blender_cmd(blender_exe, norm_shot, out_dir, meta_path, only_frames=None):
+    cmd = [
+        blender_exe,
+        "--background",
+        "--factory-startup",
+        "--python", str(PRESETS_SCRIPT),
+        "--",
+        "--preset", norm_shot.get("preset", "prism_refract"),
+        "--palette", norm_shot["palette"],
+        "--palettes-json", str(PALETTES_JSON),
+        "--quality", norm_shot["quality"],
+        "--engine", norm_shot["engine"],
+        "--width", str(norm_shot["width"]),
+        "--height", str(norm_shot["height"]),
+        "--fps", str(norm_shot["fps"]),
+        "--frames", str(norm_shot["frames"]),
+        "--out-dir", str(out_dir),
+        "--meta-out", str(meta_path),
+    ]
+    if norm_shot["transparent"]:
+        cmd.append("--transparent")
+    if norm_shot.get("asset"):
+        cmd.extend(["--asset", norm_shot["asset"]])
+    if norm_shot.get("text"):
+        cmd.extend(["--text", str(norm_shot["text"])])
+    if norm_shot.get("custom_script"):
+        cmd.extend(["--custom-script", norm_shot["custom_script"]])
+    if only_frames:
+        cmd.extend(["--only-frames", ",".join(str(x) for x in only_frames)])
+
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    if proc.returncode != 0 or not meta_path.exists():
+        print(proc.stdout[-3000:])
+        raise SystemExit(f"ERROR: Blender render failed for shot '{norm_shot['id']}' (exit code {proc.returncode})")
+    return json.loads(meta_path.read_text(encoding="utf-8"))
+
+
+def bake_lookdev_sheet(blender_exe, project_dir, shots, default_aspect="16:9"):
+    """Gate 2 anti-rework lookdev: render ONLY 3 keyframes (start/mid/end) per shot and stitch lookdev.png."""
+    lookdev_root = project_dir / "blender" / "_lookdev"
+    if lookdev_root.exists():
+        shutil.rmtree(lookdev_root)
+    lookdev_root.mkdir(parents=True, exist_ok=True)
+
+    rows_imgs = []
+    t_all = time.time()
+    for raw_shot in shots:
+        s = normalize_shot(project_dir, {**raw_shot, "quality": "draft"}, default_aspect=default_aspect)
+        n = max(3, s["frames"])
+        picked = [1, max(2, n // 2), n]
+        shot_out = lookdev_root / s["id"]
+        meta_path = shot_out / "lookdev.json"
+        print(f"[lookdev] Rendering 3 keyframes {picked} for '{s['id']}' ({s.get('preset')}, {s['width']}x{s['height']})...")
+        t0 = time.time()
+        run_blender_cmd(blender_exe, s, shot_out, meta_path, only_frames=picked)
+        print(f"[lookdev] '{s['id']}' 3 frames done in {time.time() - t0:.1f}s")
+
+        bg_rgb = load_palette_bg_rgb(s["palette"])
+        tile_w = 540 if s["width"] >= s["height"] else 320
+        tile_h = round(tile_w * s["height"] / s["width"])
+        row = Image.new("RGB", (tile_w * 3, tile_h + 30), (16, 18, 22))
+        draw = ImageDraw.Draw(row)
+        label_col = (240, 242, 246)
+        draw.text((10, 7), f"SHOT: {s['id']}  |  preset={s.get('preset')}  |  palette={s['palette']}  |  {s['aspect']}", fill=label_col)
+
+        for idx, fno in enumerate(picked):
+            fp = shot_out / f"{fno:04d}.png"
+            if not fp.exists():
+                continue
+            fg = Image.open(fp).convert("RGBA").resize((tile_w, tile_h), Image.Resampling.LANCZOS)
+            bg = Image.new("RGBA", (tile_w, tile_h), bg_rgb + (255,))
+            comp = Image.alpha_composite(bg, fg).convert("RGB")
+            cd = ImageDraw.Draw(comp)
+            tag = ["START", "MID", "END"][idx]
+            cd.rectangle([6, 6, 128, 26], fill=(14, 15, 18))
+            cd.text((12, 9), f"{tag} F{fno:03d}/{n}", fill=(255, 110, 80))
+            row.paste(comp, (idx * tile_w, 30))
+        rows_imgs.append(row)
+
+    if rows_imgs:
+        max_w = max(im.width for im in rows_imgs)
+        tot_h = sum(im.height for im in rows_imgs) + 8 * (len(rows_imgs) - 1)
+        sheet = Image.new("RGB", (max_w, tot_h), (12, 13, 16))
+        y = 0
+        for im in rows_imgs:
+            sheet.paste(im, (0, y))
+            y += im.height + 8
+        out_png = project_dir / "blender" / "lookdev.png"
+        sheet.save(out_png)
+        print(f"[lookdev] DONE in {time.time() - t_all:.1f}s -> {out_png}")
+
+
+def bake_one_shot(blender_exe, project_dir, shot, default_aspect="16:9", force=False):
+    norm_shot = normalize_shot(project_dir, shot, default_aspect=default_aspect)
+    shot_id = norm_shot["id"]
+    frames = norm_shot["frames"]
+    sig = compute_shot_hash(norm_shot, PALETTES_JSON)
+
+    shot_dir = project_dir / "blender" / shot_id
+    frames_dir = shot_dir / "frames"
+    manifest_path = shot_dir / "manifest.json"
+
+    if not force and manifest_path.exists():
+        try:
+            old = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if old.get("cacheHash") == sig and frames_dir.exists() and len(list(frames_dir.glob("*.png"))) == frames:
+                print(f"[blender_bake] CACHE HIT '{shot_id}' ({norm_shot['quality']}, {frames}f, hash={sig}) -> 0.0s")
+                return old
+        except Exception:
+            pass
+
+    if frames_dir.exists():
+        shutil.rmtree(frames_dir)
+    frames_dir.mkdir(parents=True, exist_ok=True)
+
+    print(f"[blender_bake] Baking '{shot_id}' ({norm_shot.get('preset')}, {norm_shot['width']}x{norm_shot['height']}@{norm_shot['fps']}fps, {frames}f, {norm_shot['quality']}, engine={norm_shot['engine']})...")
+    t0 = time.time()
+    meta = run_blender_cmd(blender_exe, norm_shot, frames_dir, manifest_path)
+    meta["id"] = shot_id
+    meta["aspect"] = norm_shot["aspect"]
+    meta["basePath"] = f"blender/{shot_id}/frames"
+    meta["cacheHash"] = sig
+    manifest_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    elapsed = time.time() - t0
+    hw = meta.get("hardware", {})
+    print(f"[blender_bake] DONE '{shot_id}' in {elapsed:.1f}s ({meta['frames']} frames via {hw.get('engine')} / {hw.get('gpu_backend')})")
+    return meta
+
+
+def main():
+    ap = argparse.ArgumentParser(description="CineFlow v2.1 Blender 3D Optical Baker & Lookdev Manager")
+    ap.add_argument("project_dir", help="CineFlow project directory")
+    ap.add_argument("--plan", default=None, help="JSON bake plan path (relative to project_dir or absolute)")
+    ap.add_argument("--id", default="hero_3d", help="Shot ID when baking a single shot")
+    ap.add_argument("--preset", default="prism_refract", choices=ALL_PRESETS)
+    ap.add_argument("--custom-script", default=None, help="Optional custom Blender scene builder script")
+    ap.add_argument("--text", default=None, help="Hero 3D word/number for hero_3d_type preset")
+    ap.add_argument("--palette", default="studio-ceramic")
+    ap.add_argument("--aspect", default="16:9", choices=["16:9", "9:16"])
+    ap.add_argument("--quality", default="draft", choices=["draft", "studio", "master"])
+    ap.add_argument("--engine", default="auto", choices=["auto", "eevee", "cycles"])
+    ap.add_argument("--width", type=int, default=None)
+    ap.add_argument("--height", type=int, default=None)
+    ap.add_argument("--fps", type=int, default=30)
+    ap.add_argument("--frames", type=int, default=45)
+    ap.add_argument("--opaque", action="store_true", help="Render opaque background instead of RGBA transparent")
+    ap.add_argument("--asset", default=None, help="Optional user image path to mount inside 3D scene")
+    ap.add_argument("--lookdev", action="store_true", help="Gate 2 anti-rework mode: render only start/mid/end 3 frames -> blender/lookdev.png")
+    ap.add_argument("--force", action="store_true", help="Ignore cache and force re-render")
+    args = ap.parse_args()
+
+    project_dir = pathlib.Path(args.project_dir).resolve()
+    project_dir.mkdir(parents=True, exist_ok=True)
+    blender_exe = find_blender()
+    print(f"[blender_bake] Using Blender: {blender_exe}")
+
+    shots = []
+    plan_aspect = args.aspect
+    if args.plan:
+        plan_path = pathlib.Path(args.plan)
+        if not plan_path.is_absolute():
+            plan_path = project_dir / plan_path
+        plan = json.loads(plan_path.read_text(encoding="utf-8-sig"))
+        plan_aspect = plan.get("aspect", args.aspect)
+        for s in plan.get("shots", []):
+            shot = dict(s)
+            shot.setdefault("palette", plan.get("palette", args.palette))
+            shot.setdefault("aspect", plan_aspect)
+            shot["quality"] = args.quality or shot.get("quality", "draft")
+            if args.engine != "auto":
+                shot["engine"] = args.engine
+            shots.append(shot)
+    else:
+        shots.append({
+            "id": args.id,
+            "preset": args.preset,
+            "custom_script": args.custom_script,
+            "text": args.text,
+            "palette": args.palette,
+            "aspect": args.aspect,
+            "quality": args.quality,
+            "engine": args.engine,
+            "width": args.width,
+            "height": args.height,
+            "fps": args.fps,
+            "frames": args.frames,
+            "transparent": not args.opaque,
+            "asset": args.asset,
+        })
+
+    if args.lookdev:
+        bake_lookdev_sheet(blender_exe, project_dir, shots, default_aspect=plan_aspect)
+        return
+
+    for s in shots:
+        bake_one_shot(blender_exe, project_dir, s, default_aspect=plan_aspect, force=args.force)
+    write_blender_assets_js(project_dir)
+
+
+if __name__ == "__main__":
+    main()

@@ -252,7 +252,11 @@ async def extract_comp_audio_spec(comp_path):
         await pg.goto(uri)
         await pg.evaluate("window.__cineReady")
         spec = await pg.evaluate("window.__cineEvents()")
-        dur = float(spec["T"])
+        meta = await pg.evaluate("window.__cineMeta || {}")
+        dur = float(spec.get("T") or spec.get("dur") or meta.get("dur") or 20.0)
+        spec["T"] = dur
+        if not spec.get("silence_gates") and (spec.get("read") or meta.get("read")):
+            spec["silence_gates"] = [[float(w[0]), float(w[1]), 0.08] for w in (spec.get("read") or meta.get("read"))]
         hz = 120
         n = int(round(dur * hz)) + 1
         zooms = await pg.evaluate(f"(() => {{ const z=[]; for (let i=0;i<{n};i++) z.push(window.__cineCam(i/{hz}).zoom); return z; }})()")
@@ -260,6 +264,68 @@ async def extract_comp_audio_spec(comp_path):
     spec["zoom_hz"] = hz
     spec["zoom"] = zooms
     return spec
+
+
+def build_ambient_pad(dur, mood="dark"):
+    """Subtle filmic evolving harmonic drone for text-only conceptual films (auto-ducked & gated in rests)."""
+    n_out = int(SR * dur)
+    if not mood or mood == "none" or n_out <= 0:
+        return np.zeros((max(1, n_out), 2), dtype=float)
+    t = np.arange(n_out, dtype=float) / SR
+    rng = np.random.default_rng(707)
+    if mood == "ceramic":
+        freqs = [(146.83, 0.35), (220.0, 0.28), (293.66, 0.22), (440.0, 0.12), (659.25, 0.06)]
+        lpf_fc = 1400.0
+    elif mood == "minimal":
+        freqs = [(110.0, 0.40), (220.0, 0.26), (329.63, 0.16)]
+        lpf_fc = 950.0
+    else:  # dark / obsidian cinema
+        freqs = [(73.42, 0.45), (110.0, 0.34), (146.83, 0.24), (220.0, 0.15), (329.63, 0.07)]
+        lpf_fc = 1100.0
+
+    L = np.zeros(n_out, dtype=float)
+    R = np.zeros(n_out, dtype=float)
+    for idx, (f, amp) in enumerate(freqs):
+        detune = 0.0028 * (1 + idx * 0.35)
+        lfo = 0.78 + 0.22 * np.sin(2 * np.pi * (0.11 + idx * 0.037) * t + idx * 1.1)
+        L += amp * lfo * np.sin(2 * np.pi * f * (1.0 - detune) * t + idx * 0.7)
+        R += amp * lfo * np.sin(2 * np.pi * f * (1.0 + detune) * t + idx * 1.9)
+
+    # Gentle stereo air whisper
+    air = _bp(rng.standard_normal(n_out), 420.0 if mood == "dark" else 680.0, 0.7) * 0.04
+    L = _lp(L + air, lpf_fc, order=2)
+    R = _lp(R - air * 0.7, lpf_fc, order=2)
+    pad = np.stack([L, R], axis=1)
+    # Smooth fade in/out
+    fi = min(int(SR * 0.6), n_out // 4)
+    fo = min(int(SR * 1.0), n_out // 3)
+    if fi > 1:
+        pad[:fi] *= np.linspace(0.0, 1.0, fi)[:, None]
+    if fo > 1:
+        pad[-fo:] *= np.linspace(1.0, 0.0, fo)[:, None]
+    rms = float(np.sqrt((pad ** 2).mean()) + 1e-9)
+    return pad * (0.068 / rms)
+
+
+def load_voiceover_track(vo_path, dur):
+    """Decode optional voiceover audio to 48kHz stereo centered float, normalized cleanly."""
+    tmp = tempfile.mkdtemp()
+    wav_tmp = os.path.join(tmp, "vo48.wav")
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-y", "-i", str(vo_path),
+        "-vn", "-ac", "1", "-ar", str(SR), "-sample_fmt", "s16", wav_tmp,
+    ], check=True)
+    with wave.open(wav_tmp, "rb") as w:
+        mono = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float64) / 32767.0
+    n_out = int(SR * dur)
+    out = np.zeros(n_out, dtype=float)
+    m = min(len(mono), n_out)
+    if m > 0:
+        seg = _hp(mono[:m], 75.0, order=2)
+        rms = float(np.sqrt((seg ** 2).mean()) + 1e-9)
+        seg = _soft_clip(seg * (0.19 / rms), 1.15)
+        out[:m] = seg
+    return np.stack([out, out], axis=1)
 
 
 def load_bgm_track(bgm_path, dur, enter_sec=3.90, src_offset=0.0):
@@ -293,8 +359,8 @@ def load_bgm_track(bgm_path, dur, enter_sec=3.90, src_offset=0.0):
     return bed
 
 
-def synthesize_mix(spec, out_wav, bgm_path=None, bgm_start=3.90, bgm_offset=0.0):
-    dur = float(spec["T"])
+def synthesize_mix(spec, out_wav, bgm_path=None, bgm_start=3.90, bgm_offset=0.0, mood="none", voiceover_path=None):
+    dur = float(spec.get("T") or spec.get("dur") or 20.0)
     bpm = float(spec.get("bpm", 120.0))
     events = spec["events"]
     rng = np.random.default_rng(2026)
@@ -387,10 +453,38 @@ def synthesize_mix(spec, out_wav, bgm_path=None, bgm_start=3.90, bgm_offset=0.0)
             place(mat_chime(wave_notes[idx % len(wave_notes)], 0.58, 0.58, rng), t, 0.18, pan, 0.44)
         elif k == "dive_air":
             place(mat_lens_whoosh(1.75, 320, 5200, 0.68, 1.25, rng), t, 0.40, 0.0, 0.55)
-        elif k == "end_resolve":
-            place(mat_lens_whoosh(0.48, 1700, 400, 0.35, 1.2, rng), t - 0.04, 0.22, 0.0, 0.45)
-            place(mat_chime(523.25, 1.55, 0.48, rng), t + 0.04, 0.25, -0.06, 0.60)
-            place(mat_chime(783.99, 1.65, 0.42, rng), t + 0.07, 0.19, 0.06, 0.62)
+        elif k == "end_resolve" or k == "end_chord":
+            place(mat_lens_whoosh(0.48, 1700, 400, 0.35, 1.2, rng), t - 0.04, 0.22 * v, 0.0, 0.45)
+            place(mat_chime(523.25, 1.55, 0.48, rng), t + 0.04, 0.25 * v, -0.06, 0.60)
+            place(mat_chime(783.99, 1.65, 0.42, rng), t + 0.07, 0.19 * v, 0.06, 0.62)
+        # ── Generic CineFlow v2.1 Concept-Film Sound Vocabulary ──
+        elif k == "whoosh":
+            place(mat_lens_whoosh(0.46, 380, 3200, 0.42, 1.35, rng), t, 0.36 * v, pan - 0.18, 0.48, pan_to=pan + 0.18)
+        elif k == "whip":
+            place(mat_lens_whoosh(0.26, 260, 4800, 0.30, 1.55, rng), t, 0.44 * v, pan - 0.28, 0.44, pan_to=pan + 0.28)
+        elif k in ("sub_drop", "impact"):
+            sh = mat_sub_ignition(54.0, 0.85, rng)
+            i0 = int(t * SR)
+            m = min(len(sh), n_buf - i0)
+            if i0 >= 0 and m > 0:
+                sub_bus[i0:i0 + m, 0] += sh[:m] * 0.42 * v
+                sub_bus[i0:i0 + m, 1] += sh[:m] * 0.42 * v
+            place(mat_ceramic_click(rng, pitch=0.72), t, 0.36 * v, pan, 0.25)
+            place(mat_lens_whoosh(0.40, 320, 3600, 0.32, 1.3, rng), t - 0.02, 0.34 * v, pan, 0.50)
+        elif k in ("crystal", "prism_chime"):
+            place(mat_chime(880.0 * rng.uniform(0.95, 1.18), 0.95, 0.72, rng), t, 0.24 * v, pan, 0.56)
+            place(mat_modal_tick(rng, bright=1.22, body=0.18), t, 0.18 * v, pan, 0.22)
+        elif k in ("tick", "text_snap"):
+            place(mat_ceramic_click(rng, pitch=1.08 + rng.uniform(-0.08, 0.1)), t, 0.24 * v, pan, 0.16)
+            place(mat_modal_tick(rng, bright=1.12, body=0.20), t, 0.16 * v, pan, 0.12)
+        elif k in ("mechanical_lock", "lock"):
+            place(mat_ceramic_click(rng, pitch=0.78), t, 0.36 * v, pan, 0.22)
+            place(mat_chime(659.25, 0.62, 0.58, rng), t + 0.01, 0.20 * v, pan, 0.42)
+        elif k in ("portal_dive", "portal_pass"):
+            place(mat_lens_whoosh(0.85 if k == "portal_dive" else 0.36, 280, 4600, 0.52, 1.3, rng), t, 0.40 * v, pan - 0.12, 0.55, pan_to=pan + 0.12)
+            place(mat_chime(587.33, 0.75, 0.50, rng), t + 0.04, 0.16 * v, pan, 0.50)
+        elif k == "ambient_swell":
+            place(mat_lens_whoosh(1.25, 240, 1800, 0.65, 1.1, rng), t, 0.26 * v, 0.0, 0.62)
 
     ir = make_room_ir(1.05, seed=99)
     rev = np.stack([signal.fftconvolve(wet[:, c], ir[:, c])[:n_buf] for c in (0, 1)], axis=1)
@@ -399,29 +493,38 @@ def synthesize_mix(spec, out_wav, bgm_path=None, bgm_start=3.90, bgm_offset=0.0)
     foley = np.stack([_shelf_air(_hp(foley[:, c], 220.0, order=4), 3500.0, 3.5) for c in (0, 1)], axis=1)
     foley += build_zoom_air(spec["zoom"], spec["zoom_hz"], dur)
 
-    active_windows = spec.get("pulse_windows") or [(4.0, dur - 4.0)]
+    active_windows = spec.get("pulse_windows") or [(min(1.5, dur * 0.15), max(dur * 0.25, dur - 1.5))]
     burst_window = spec.get("burst_window")
+    pad_bed = build_ambient_pad(dur, mood=mood)
     if bgm_path:
         print(f"Mixing real BGM track: {bgm_path} (enter={bgm_start:.2f}s, src_offset={bgm_offset:.2f}s)")
         bed = load_bgm_track(bgm_path, dur, enter_sec=bgm_start, src_offset=bgm_offset)
         # Keep BGM cleanly separated in sub/mid while foley cuts through 1-6 kHz
         env = np.convolve(np.abs(foley).mean(axis=1), np.ones(int(SR * 0.055)) / int(SR * 0.055), mode="same")
         duck = 1.0 / (1.0 + 2.8 * np.clip(env / (np.percentile(env, 98) + 1e-6), 0.0, 1.4))
-        mix = foley * 0.96 + (bed * duck[:, None]) * 0.92 + sub_bus[:n_out] * 0.82
+        mix = foley * 0.96 + (bed * duck[:, None]) * 0.92 + pad_bed * 0.35 + sub_bus[:n_out] * 0.82
     else:
         bed = build_pulse_bed(dur, bpm, active_windows, burst_window)
         # Dynamic sidechain ducking of pulse bed under prominent foley transients
         env = np.convolve(np.abs(foley).mean(axis=1), np.ones(int(SR * 0.06)) / int(SR * 0.06), mode="same")
         duck = 1.0 / (1.0 + 3.4 * np.clip(env / (np.percentile(env, 98) + 1e-6), 0.0, 1.5))
-        mix = foley * 0.92 + (bed * duck[:, None]) * 0.76 + sub_bus[:n_out] * 0.96
+        mix = foley * 0.92 + (bed * duck[:, None]) * 0.72 + (pad_bed * duck[:, None]) * 0.85 + sub_bus[:n_out] * 0.96
 
     # Deliberate silence gates (earned rests & dramatic drop-outs)
     for g in spec.get("silence_gates") or []:
         # With real BGM, fade smoothly out/in on long breaths and hard-cut the dramatic pre-tagline stop
         fade_s = g[2] if len(g) > 2 else 0.05
-        if bgm_path and (g[1] - g[0]) > 0.6 and g[0] > 1.0 and g[1] < dur - 0.5:
+        if (bgm_path or mood != "none") and (g[1] - g[0]) > 0.6 and g[0] > 1.0 and g[1] < dur - 0.5:
             fade_s = max(fade_s, 0.14)
         mix = _gate(mix, g[0], g[1], fade=fade_s, floor=0.0)
+
+    # Optional voiceover track with smooth auto-ducking of music/foley underneath
+    if voiceover_path:
+        print(f"Mixing voiceover track with auto-ducking: {voiceover_path}")
+        vo = load_voiceover_track(voiceover_path, dur)
+        vo_env = np.convolve(np.abs(vo).mean(axis=1), np.ones(int(SR * 0.14)) / int(SR * 0.14), mode="same")
+        vo_duck = 1.0 / (1.0 + 5.5 * np.clip(vo_env / (np.percentile(vo_env, 96) + 1e-6), 0.0, 1.5))
+        mix = mix * vo_duck[:, None] + vo * 1.05
 
     mix = np.stack([_hp(mix[:, c], 36.0, order=2) for c in (0, 1)], axis=1)
     mx = np.abs(mix).max() + 1e-9
@@ -458,18 +561,20 @@ def synthesize_mix(spec, out_wav, bgm_path=None, bgm_start=3.90, bgm_offset=0.0)
 
 
 def main():
-    ap = argparse.ArgumentParser(description="CineFlow v2.0 Event-Driven Cinema Foley & BGM Mixer")
+    ap = argparse.ArgumentParser(description="CineFlow v2.1 Event-Driven Cinema Foley, Ambient Pad, BGM & Voiceover Mixer")
     ap.add_argument("comp", help="Path to comp.html")
     ap.add_argument("--out", default="mix.wav")
-    ap.add_argument("--bgm", default=None, help="Optional real BGM track (MP3/WAV/M4A, e.g. from Google Flow Music)")
-    ap.add_argument("--bgm-start", type=float, default=3.90, help="Film timestamp (s) where BGM enters (default 3.90s drop)")
+    ap.add_argument("--bgm", default=None, help="Optional real BGM track (MP3/WAV/M4A)")
+    ap.add_argument("--bgm-start", type=float, default=3.90, help="Film timestamp (s) where BGM enters")
     ap.add_argument("--bgm-offset", type=float, default=0.0, help="Start offset (s) inside source BGM file")
+    ap.add_argument("--mood", default="dark", choices=["dark", "ceramic", "minimal", "none"], help="Built-in cinema ambient pad mood")
+    ap.add_argument("--voiceover", default=None, help="Optional voiceover WAV/MP3 track (auto-ducks music & foley)")
     ap.add_argument("--save-events", default=None, help="Optional path to save events.json")
     args = ap.parse_args()
     spec = asyncio.run(extract_comp_audio_spec(args.comp))
     if args.save_events:
         pathlib.Path(args.save_events).write_text(json.dumps(spec, indent=1, ensure_ascii=False), encoding="utf-8")
-    synthesize_mix(spec, args.out, bgm_path=args.bgm, bgm_start=args.bgm_start, bgm_offset=args.bgm_offset)
+    synthesize_mix(spec, args.out, bgm_path=args.bgm, bgm_start=args.bgm_start, bgm_offset=args.bgm_offset, mood=args.mood, voiceover_path=args.voiceover)
 
 
 if __name__ == "__main__":

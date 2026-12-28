@@ -1,10 +1,15 @@
-# 一镜到底 · CineFlow v2.0
+# 一镜到底 · CineFlow v2.1 × Blender 5.x
 
-**原创商用级单文件 HTML 光学一镜到底（Continuous-Take）动效短片引擎与可视化工作台**
+**原创商用级单文件 HTML + Blender 5.x 3D 光学一镜到底（Continuous-Take）动效短片引擎与可视化工作台**
 
-完全独立自包含、零 Remotion / 第三方非商用代码依赖、100% 商用安全（MIT 协议 + SIL OFL 1.1 开源字体）。
+完全独立自包含、零 Remotion / 第三方非商用代码依赖、100% 商用安全（MIT 协议 + SIL OFL 1.1 开源字体），原生支持 **16:9 横屏** 与 **9:16 竖屏** 双画幅，支持“纯文字稿零素材生成概念短片”与“可选穿插用户图片/视频素材”。
 
 ## 核心特性
+
+0. **Blender 5.x 硬件自适应 3D 光学烘焙管线（`scripts/blender_bake.py` + `scripts/blender_presets.py` + `scripts/asset_prep.py`）**
+   - 内置 6 套商用级 PBR 光学 3D 预设（`prism_refract` / `monolith_stage` / `portal_corridor` / `kinetic_sculpture` / `hero_3d_type` / `silk_ribbon`），并支持结合 Blender 专家 Skill 与 `mcp-for-blender`（Blender MCP）实时调光、突破预设编写定制 `bpy` 场景；
+   - 支持 `--lookdev` 3 帧定妆照防返工闸门、SHA256 内容哈希缓存（改文案/换色 0.0s 命中缓存）、以及 RTX `OPTIX/CUDA` / AMD `HIP` / 核显 `EEVEE` 自动切换；
+   - 配套 `asset_prep.py` 可将用户 MP4/MOV 视频解帧为 `window.CF_ASSETS` 帧锁序列，0 掉帧同步享受 180° 快门模糊。
 
 1. **180° 梯形旋转快门线性光渲染器（`scripts/cineflow_render.py`）**
    - 根据 `window.__cineMotion(t0, t1)` 自适应分配每帧 `4–48` 次子帧采样，在 IEC 61966-2-1 Linear RGB 空间按梯形旋转快门加权积分，彻底消除 30fps 硬截屏的卡顿跳帧感；

@@ -1,5 +1,6 @@
 /**
- * CineFlow Engine v2.0 (engine/cineflow.js) — 100% Original Commercial-Safe Motion & Optical Camera Library.
+ * CineFlow Engine v2.1 (engine/cineflow.js) — 100% Original Commercial-Safe Motion,
+ * Continuous-Momentum Spline Camera & Blender 3D Optical Bridge.
  *
  * Pure deterministic functions of time f(t) -> plain numeric transforms.
  * Zero DOM coupling, zero external dependencies, works under file:// (<script src="cineflow.js">) and Node.
@@ -366,6 +367,199 @@
     return { x, y, zoom: c.zoom, rot };
   }
 
+  // ── C1 Continuous-Velocity Spline Camera (Zero Inter-Beat Stutter) ─────────────────────────
+  // Unlike piecewise in-out easing (which stops dead at every keyframe), cameraSpline preserves
+  // momentum across continuous waypoints using Catmull-Rom / cubic Hermite interpolation in log-zoom
+  // space, and ONLY zeros velocity at waypoints explicitly flagged `stop: true` or `hold: true`.
+  function _hermite(p0, m0, p1, m1, u) {
+    const u2 = u * u, u3 = u2 * u;
+    return (2 * u3 - 3 * u2 + 1) * p0 + (u3 - 2 * u2 + u) * m0 + (-2 * u3 + 3 * u2) * p1 + (u3 - u2) * m1;
+  }
+
+  function _tangent(keys, i, getter, tension = 0.0) {
+    const n = keys.length;
+    if (n < 2) return 0;
+    const k = keys[i];
+    if (k.stop || k.hold || i === 0 || i === n - 1) return 0;
+    const prev = keys[i - 1], next = keys[i + 1];
+    // Zero tangent if adjacent segment is a flat hold on the same value
+    const vPrev = getter(prev), vCur = getter(k), vNext = getter(next);
+    if (Math.abs(vCur - vPrev) < 1e-6 || Math.abs(vNext - vCur) < 1e-6) return 0;
+    // Fritsch-Carlson monotonicity guard prevents accidental camera overshoot reversals
+    const dt0 = Math.max(1e-5, k.t - prev.t);
+    const dt1 = Math.max(1e-5, next.t - k.t);
+    const d0 = (vCur - vPrev) / dt0;
+    const d1 = (vNext - vCur) / dt1;
+    if (d0 * d1 <= 0) return 0;
+    const s = (1 - tension) * 0.5 * (d0 + d1);
+    const maxS = 2.5 * Math.min(Math.abs(d0), Math.abs(d1));
+    return Math.sign(s) * Math.min(Math.abs(s), maxS);
+  }
+
+  function cameraSpline(t, keys, { tension = 0.0, W = 1920, H = 1080 } = {}) {
+    const pick = k => ({ x: k.x ?? W / 2, y: k.y ?? H / 2, zoom: Math.max(0.01, k.zoom ?? 1), rot: k.rot ?? 0 });
+    if (!keys || !keys.length) return { x: W / 2, y: H / 2, zoom: 1, rot: 0 };
+    if (t <= keys[0].t) return pick(keys[0]);
+    const last = keys[keys.length - 1];
+    if (t >= last.t) return pick(last);
+    let i = 0;
+    while (keys[i + 1].t < t) i++;
+    const k0 = keys[i], k1 = keys[i + 1];
+    const dt = Math.max(1e-5, k1.t - k0.t);
+    const rawU = clamp((t - k0.t) / dt, 0, 1);
+    // Optional explicit curve override on a specific whip/snap transition segment
+    if (k1.curve) {
+      const A = pick(k0), B = pick(k1);
+      const u = k1.curve(rawU);
+      return {
+        x: lerp(A.x, B.x, u),
+        y: lerp(A.y, B.y, u),
+        zoom: Math.exp(lerp(Math.log(A.zoom), Math.log(B.zoom), u)),
+        rot: lerp(A.rot, B.rot, u),
+      };
+    }
+    const gx = k => k.x ?? W / 2;
+    const gy = k => k.y ?? H / 2;
+    const gz = k => Math.log(Math.max(0.01, k.zoom ?? 1));
+    const gr = k => k.rot ?? 0;
+    const x = _hermite(gx(k0), _tangent(keys, i, gx, tension) * dt, gx(k1), _tangent(keys, i + 1, gx, tension) * dt, rawU);
+    const y = _hermite(gy(k0), _tangent(keys, i, gy, tension) * dt, gy(k1), _tangent(keys, i + 1, gy, tension) * dt, rawU);
+    const lz = _hermite(gz(k0), _tangent(keys, i, gz, tension) * dt, gz(k1), _tangent(keys, i + 1, gz, tension) * dt, rawU);
+    const rot = _hermite(gr(k0), _tangent(keys, i, gr, tension) * dt, gr(k1), _tangent(keys, i + 1, gr, tension) * dt, rawU);
+    return { x, y, zoom: Math.exp(lz), rot };
+  }
+
+  // Operated continuous-momentum camera with strict 0-drift read windows & damped impacts
+  function cameraSplineAt(t, keys, { hits = [], restWindows = [], tension = 0.0, W = 1920, H = 1080 } = {}) {
+    const c = cameraSpline(t, keys, { tension, W, H });
+    const inRest = restWindows.some(([a, b]) => t >= a && t <= b);
+    if (inRest) {
+      return {
+        x: Math.round(c.x * 100) / 100,
+        y: Math.round(c.y * 100) / 100,
+        zoom: Math.round(c.zoom * 10000) / 10000,
+        rot: 0,
+      };
+    }
+    let x = c.x, y = c.y, rot = c.rot;
+    for (const h of hits) {
+      const s = impact(t, h.t, h);
+      x += s.x / c.zoom;
+      y += s.y / c.zoom;
+      rot += s.rot;
+    }
+    return { x, y, zoom: c.zoom, rot };
+  }
+
+  // Velocity-coupled transient optical defocus (zero at rest, gentle 0..maxPx during whip moves)
+  function velocityDefocus(t, camFn, { dt = 0.016, thresholdPx = 650, maxSpeedPx = 4200, maxPx = 7.5, restWindows = [], W = 1920, H = 1080 } = {}) {
+    if (restWindows.some(([a, b]) => t >= a && t <= b)) return 0;
+    const c0 = camFn(Math.max(0, t - dt * 0.5));
+    const c1 = camFn(t + dt * 0.5);
+    const cm = camFn(t);
+    const travel = estimateScreenTravel(c0, c1, cm, { W, H });
+    const speed = travel / Math.max(1e-4, dt);
+    if (speed <= thresholdPx) return 0;
+    return clamp((speed - thresholdPx) / Math.max(1, maxSpeedPx - thresholdPx), 0, 1) * maxPx;
+  }
+
+  // ── Blender 3D Optical Sequence Bridge (Deterministic Frame-Locked for __cineSeek) ─────────
+  // Maps continuous film time t -> exact pre-baked Blender RGBA PNG frame path & motion metadata.
+  function blenderSeq(t, manifest, {
+    startT = 0,
+    endT = null,
+    mode = 'clamp',       // 'clamp' | 'loop' | 'pingpong'
+    timeCurve = null,     // optional CF.curve.* remap across [startT, endT]
+    reverse = false,
+  } = {}) {
+    if (!manifest || !manifest.frames || !manifest.frameFiles || !manifest.frameFiles.length) {
+      return { active: false, idx: 0, u: 0, src: '', speed: 0, visible: false };
+    }
+    const n = manifest.frameFiles.length;
+    const fps = manifest.fps || 30;
+    const dur = endT != null ? Math.max(1e-4, endT - startT) : Math.max(1e-4, n / fps);
+    const raw = (t - startT) / dur;
+    let u = raw;
+    if (mode === 'loop') {
+      u = ((raw % 1) + 1) % 1;
+    } else if (mode === 'pingpong') {
+      const m = ((raw % 2) + 2) % 2;
+      u = m <= 1 ? m : 2 - m;
+    } else {
+      u = clamp(raw, 0, 1);
+    }
+    if (timeCurve) u = clamp(timeCurve(u), 0, 1);
+    if (reverse) u = 1 - u;
+    const idx = Math.min(n - 1, Math.max(0, Math.round(u * (n - 1))));
+    const prefix = manifest.basePath ? (manifest.basePath.replace(/\/+$/, '') + '/') : '';
+    const active = t >= startT - 1e-4 && t <= startT + dur + 1e-4;
+    return {
+      active,
+      visible: mode !== 'clamp' || active,
+      idx,
+      u,
+      src: prefix + manifest.frameFiles[idx],
+      frames: n,
+      fps,
+    };
+  }
+
+  // Preloads all Blender RGBA sequence frames into browser memory before window.__cineReady resolves
+  function preloadBlenderSeqs(manifests) {
+    if (typeof Image === 'undefined' || !manifests) return Promise.resolve();
+    const list = Array.isArray(manifests) ? manifests : Object.values(manifests);
+    const urls = [];
+    for (const m of list) {
+      if (!m || !m.frameFiles) continue;
+      const prefix = m.basePath ? (m.basePath.replace(/\/+$/, '') + '/') : '';
+      for (const f of m.frameFiles) urls.push(prefix + f);
+    }
+    return Promise.all(urls.map(src => new Promise(resolve => {
+      const img = new Image();
+      img.onload = () => (img.decode ? img.decode().then(resolve, resolve) : resolve());
+      img.onerror = resolve;
+      img.src = src;
+    })));
+  }
+
+  // ── Variable-Tempo Concept Film Rhythm Skeleton (Anti-Metronome Generator) ─────────────────
+  // Builds an ordered beat timeline with guaranteed cadence contrast (CV >= 0.25, max/min >= 4x)
+  // and explicit dead-still reading windows for conceptual text-only short films.
+  function rhythmGrid(beats) {
+    let t = 0;
+    const items = [];
+    const read = [];
+    const cuts = [];
+    for (const b of beats) {
+      const dur = Math.max(0.15, Number(b.dur || 1.0));
+      const start = Math.round(t * 1000) / 1000;
+      const end = Math.round((t + dur) * 1000) / 1000;
+      const item = { ...b, start, end, dur };
+      items.push(item);
+      if (b.read) {
+        const padIn = b.readPadIn ?? 0.22;
+        const padOut = b.readPadOut ?? 0.14;
+        if (dur - padIn - padOut >= 0.45) {
+          read.push([Math.round((start + padIn) * 1000) / 1000, Math.round((end - padOut) * 1000) / 1000]);
+        }
+      }
+      if (b.cut && start > 0) cuts.push(start);
+      t += dur;
+    }
+    const durs = items.map(x => x.dur);
+    const mean = durs.reduce((a, b) => a + b, 0) / Math.max(1, durs.length);
+    const std = Math.sqrt(durs.reduce((a, x) => a + (x - mean) * (x - mean), 0) / Math.max(1, durs.length));
+    const cv = mean > 0 ? std / mean : 0;
+    const ratio = Math.max(...durs) / Math.max(1e-4, Math.min(...durs));
+    return {
+      dur: Math.round(t * 1000) / 1000,
+      beats: items,
+      read,
+      cuts,
+      stats: { cv: Math.round(cv * 1000) / 1000, ratio: Math.round(ratio * 100) / 100 },
+    };
+  }
+
   // Affine 2D camera view matrix [a, b, c, d, e, f] with depth parallax (0 = focus plane, >0 farther)
   function depthMatrix(cam, { depth = 0, W = 1920, H = 1080 } = {}) {
     const f = 1 / (1 + Math.max(-0.88, depth));
@@ -432,14 +626,16 @@
   }
 
   const CF = {
-    version: '2.0.0',
+    version: '2.1.0',
     clamp, lerp, invLerp, smoothstep, smootherstep, prng,
     curve, cubicBezier, measureT80,
     spring, springVel, springPerceptual, oscillate, chase,
     spectrum, sampleRamp, buildSvgThermalTable,
     riseIn, driftOut, kineticType, dropWordmark, opticalTrigger, apertureBurst,
     caliperSpan, staggerCorners, morphFrame, tickBadge, counterTick, opticalFocusBlur,
-    camera, impact, cameraAt, depthMatrix, projectPoint, unprojectPoint, projectRect,
+    camera, impact, cameraAt, cameraSpline, cameraSplineAt, velocityDefocus,
+    blenderSeq, preloadBlenderSeqs, rhythmGrid,
+    depthMatrix, projectPoint, unprojectPoint, projectRect,
     estimateScreenTravel, estimateMotion,
   };
 

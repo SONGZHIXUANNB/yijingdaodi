@@ -56,4 +56,41 @@ check('counterTick reaches exact target', CF.counterTick(2.0, 0.0, 2.0, 0, 20000
 check('opticalFocusBlur is 0 inside sharpBand', CF.opticalFocusBlur(960, 900, { sharpBand: 120 }) === 0);
 check('opticalFocusBlur increases smoothly off-axis', CF.opticalFocusBlur(1500, 900, { sharpBand: 120, maxPx: 4.5 }) > 2.5);
 
+// 7. C1 Continuous-Momentum Spline Camera (zero stutter at non-stop waypoints)
+const sKeys = [
+  { t: 0, x: 0, y: 540, zoom: 1 },
+  { t: 1, x: 500, y: 540, zoom: 2 },
+  { t: 2, x: 1000, y: 540, zoom: 4, stop: true },
+];
+const eps = 1e-4;
+const vLeft = (CF.cameraSpline(1.0, sKeys).x - CF.cameraSpline(1.0 - eps, sKeys).x) / eps;
+const vRight = (CF.cameraSpline(1.0 + eps, sKeys).x - CF.cameraSpline(1.0, sKeys).x) / eps;
+check('cameraSpline maintains continuous non-zero velocity through waypoint', vLeft > 300 && Math.abs(vLeft - vRight) < 1.0, `vL=${vLeft.toFixed(1)} vR=${vRight.toFixed(1)}`);
+const sRest = CF.cameraSplineAt(1.9, sKeys, { hits: [{ t: 1.85, amp: 25 }], restWindows: [[1.8, 2.0]] });
+check('cameraSplineAt locks dead-still in restWindows', sRest.rot === 0);
+
+// 8. Velocity-coupled defocus
+const blurFast = CF.velocityDefocus(1.0, t => CF.cameraSpline(t, sKeys), { thresholdPx: 200 });
+const blurRest = CF.velocityDefocus(1.9, t => CF.cameraSpline(t, sKeys), { thresholdPx: 200, restWindows: [[1.8, 2.0]] });
+check('velocityDefocus blurs fast camera moves and zeros in rest', blurFast > 0 && blurRest === 0, `fast=${blurFast.toFixed(2)}px`);
+
+// 9. Blender 3D sequence bridge & variable-tempo rhythmGrid
+const mockManifest = {
+  id: 'prism',
+  basePath: 'blender/prism/frames',
+  fps: 30,
+  frames: 60,
+  frameFiles: Array.from({ length: 60 }, (_, i) => String(i + 1).padStart(4, '0') + '.png'),
+};
+const bMid = CF.blenderSeq(2.0, mockManifest, { startT: 1.0, endT: 3.0 });
+check('blenderSeq maps midpoint accurately', bMid.active && bMid.idx >= 29 && bMid.idx <= 30 && bMid.src.endsWith('.png'), `idx=${bMid.idx} src=${bMid.src}`);
+const rg = CF.rhythmGrid([
+  { id: 'hook', dur: 1.8, read: true },
+  { id: 'surge', dur: 0.45 },
+  { id: 'dive', dur: 3.2, read: true },
+  { id: 'snap', dur: 0.35 },
+  { id: 'seal', dur: 2.6, read: true },
+]);
+check('rhythmGrid produces non-metronomic cadence (CV >= 0.25, ratio >= 4)', rg.stats.cv >= 0.25 && rg.stats.ratio >= 4.0 && rg.read.length === 3, `CV=${rg.stats.cv} ratio=${rg.stats.ratio}`);
+
 if (!process.exitCode) console.log('\nALL CINEFLOW ENGINE TESTS PASSED');

@@ -279,7 +279,8 @@ def check_read_windows(frames_dir, windows, fps, N, scale, max_local=0.12, max_b
 
 
 async def render_stills(uri, times, out_path, w, h, cols):
-    th = round(640 * h / w)
+    tile_w = 640 if w >= h else 360
+    tile_h = round(tile_w * h / w)
     tiles, errs = [], []
     async with async_playwright() as pw:
         br = await pw.chromium.launch()
@@ -287,19 +288,31 @@ async def render_stills(uri, times, out_path, w, h, cols):
         pg.on("pageerror", lambda e: errs.append(str(e)))
         await pg.goto(uri + "?hud=1")
         await pg.evaluate("window.__cineReady")
+        if times == "auto":
+            meta = await pg.evaluate("window.__cineMeta || {}")
+            dur = float(meta.get("dur", 12.0))
+            reads = meta.get("read") or []
+            cand = {0.15, round(max(0.2, dur - 0.2), 2)}
+            for r in reads:
+                t0, t1 = (r["t0"], r["t1"]) if isinstance(r, dict) else (r[0], r[1])
+                cand.add(round((t0 + t1) * 0.5, 2))
+            steps = max(8, min(16, int(round(dur / 1.8))))
+            for i in range(steps):
+                cand.add(round(dur * (i + 0.5) / steps, 2))
+            times = sorted(t for t in cand if 0.0 <= t <= dur)[:16]
         for t in times:
             await pg.evaluate(f"window.__cineSeek({t:.6f})")
             await pg.wait_for_timeout(25)
-            im = Image.open(io.BytesIO(await pg.screenshot(type="png"))).convert("RGB").resize((640, th), Image.Resampling.LANCZOS)
+            im = Image.open(io.BytesIO(await pg.screenshot(type="png"))).convert("RGB").resize((tile_w, tile_h), Image.Resampling.LANCZOS)
             ImageDraw.Draw(im).text((8, 6), f"t={t:.2f}s", fill=(232, 56, 40))
             tiles.append(im)
         await br.close()
     rows = (len(tiles) + cols - 1) // cols
-    sheet = Image.new("RGB", (640 * cols, th * rows), (18, 18, 20))
+    sheet = Image.new("RGB", (tile_w * cols, tile_h * rows), (18, 18, 20))
     for i, im in enumerate(tiles):
-        sheet.paste(im, ((i % cols) * 640, (i // cols) * th))
+        sheet.paste(im, ((i % cols) * tile_w, (i // cols) * tile_h))
     sheet.save(out_path)
-    print(f"wrote {out_path} ({len(tiles)} stills) | page errors: {errs[:3] or 'none'}")
+    print(f"wrote {out_path} ({len(tiles)} stills, {w}x{h}) | page errors: {errs[:3] or 'none'}")
 
 
 def main():
@@ -346,22 +359,23 @@ def main():
         ap.error("comp HTML path required")
 
     uri = file_uri(args.comp)
+    info = asyncio.run(inspect_comp(uri, args.width or 1920, args.height or 1080, args.fps))
+    W = args.width or info["w"] or 1920
+    H = args.height or info["h"] or 1080
+
     if args.stills:
-        ts = [float(x) for x in args.stills.split(",") if x.strip()]
-        asyncio.run(render_stills(uri, ts, args.out, args.width or 1920, args.height or 1080, args.cols))
+        ts = "auto" if args.stills.strip().lower() == "auto" else [float(x) for x in args.stills.split(",") if x.strip()]
+        asyncio.run(render_stills(uri, ts, args.out, W, H, args.cols))
         return
 
     if args.preview:
         args.fps, args.shutter, args.crf = 30, 0.0, 23
-        args.scale = 1280.0 / 1920.0
+        args.scale = 720.0 / min(W, H)
     if args.final:
         args.fps, args.scale = 60, 2.0
     if args.workers is None:
         args.workers = pick_workers(args.final)
 
-    info = asyncio.run(inspect_comp(uri, args.width or 1920, args.height or 1080, args.fps))
-    W = args.width or info["w"] or 1920
-    H = args.height or info["h"] or 1080
     dur = args.dur or info["dur"] or 20.0
     N = int(round(dur * args.fps))
     nw = max(1, min(args.workers, N))
@@ -425,7 +439,9 @@ def main():
     if args.sfx:
         cmd += ["-i", os.path.abspath(args.sfx)]
     preset = "veryfast" if args.preview else "medium"
-    vf = "scale=1280:720:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv" if args.preview else \
+    out_w = int(round(W * args.scale / 2.0)) * 2
+    out_h = int(round(H * args.scale / 2.0)) * 2
+    vf = f"scale={out_w}:{out_h}:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv" if args.preview else \
          "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
     cmd += [
         "-vf", vf,
