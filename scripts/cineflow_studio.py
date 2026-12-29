@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-cineflow_studio.py — CineFlow v2.1 Interactive Visual Workbench (Zero-dependency local HTTP Studio).
+cineflow_studio.py — CineFlow v3.5 Interactive Visual Workbench (Zero-dependency local HTTP Studio).
 
 Features:
 - Real-time 60fps interactive scrubbing of comp.html (16:9 horizontal OR 9:16 vertical auto-fit!)
 - Synced mix.wav audio playback, beat timeline, read-window bands, Space / Left / Right shortcuts
-- Built-in Visual Review Gallery modal (view blender/lookdev.png, stills_studio.png, audit/contact_sheet.png)
-- Built-in Live Copy & Tempo Editor (`project_config.json` -> `project_config.js`, 0s Blender cache reuse!)
-- Live Palette Switcher, BGM Upload + Remux, Blender Lookdev / Draft / Studio buttons, Auto-Stills, Probe,
-  Foley Synth (with cinema ambient mood), 720p Preview, 1080p/4K Master Render, and 9-Leg Verify.
+- Built-in Visual Review Gallery modal (style_frames.png, blender/lookdev.png, stills_studio.png, audit/contact_sheet.png)
+- Built-in Live Copy & Tempo Editor (`project_config.json` -> `project_config.js`)
+- Live Palette Switcher, BGM Upload (default `--bgm-mode pure` preserving original music), Auto-Stills, Probe,
+  720p Preview, 1080p/4K 180° Rotary Shutter Render, and 6-Leg Hard-Safety Verify.
 
 Usage:
   python cineflow_studio.py <project_dir> [--port 8765] [--no-browser]
@@ -108,10 +108,11 @@ def save_project_config(proj, cfg):
 
 def list_review_images(proj):
     cands = [
-        ("3D 定妆照 (Gate 2)", "blender/lookdev.png"),
+        ("定妆关键帧 (Gate 2)", "style_frames.png"),
+        ("3D 定妆照 (可选)", "blender/lookdev.png"),
         ("全片关键帧抽检", "stills_studio.png"),
         ("抽检拼图 (stills.png)", "stills.png"),
-        ("9 维验收总览表", "audit/contact_sheet.png"),
+        ("7 维硬底线验收表", "audit/contact_sheet.png"),
     ]
     found = []
     for title, rel in cands:
@@ -125,7 +126,7 @@ STUDIO_HTML = r"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>CineFlow v2.1 Studio · 一镜到底 & Blender 3D 可视化工作台</title>
+<title>CineFlow v4.0 Studio · 无限画布一镜到底可视化工作台</title>
 <style>
 :root {
   --bg: #0e0f12; --panel: #16181d; --panel2: #1d2027; --border: #2a2e38;
@@ -219,7 +220,7 @@ header { grid-column: 1 / 3; display: flex; align-items: center; justify-content
   <header>
     <div class="brand">
       <div class="dot"></div>
-      <span>CineFlow v2.1 Studio</span>
+      <span>CineFlow v4.0 Studio</span>
       <small id="proj-path">Loading...</small>
     </div>
     <div class="top-actions">
@@ -260,7 +261,7 @@ header { grid-column: 1 / 3; display: flex; align-items: center; justify-content
           <button class="btn" onclick="runTask('stills')">🎞️ 自动抽检拼图</button>
           <button class="btn" onclick="runTask('probe')">🔍 探针连续性质检</button>
           <button class="btn" onclick="runTask('foley')">🔊 重生成拟音/氛围</button>
-          <button class="btn" onclick="runTask('verify')">✅ 9 维成片验收</button>
+          <button class="btn" onclick="runTask('verify')">✅ 7 维硬底线验收</button>
           <button class="btn full" onclick="runTask('render_4k')">💎 渲染 4K 60fps 旗舰母带</button>
         </div>
         <div class="file-row">
@@ -710,8 +711,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             bgm_path = proj / f"_bgm_{name}"
             bgm_path.write_bytes(body)
             cfg = read_project_config(proj) or {}
-            mood = cfg.get("mood", "dark")
-            ok, msg = run_bg_task("foley_bgm", [py, str(SCRIPTS_DIR / "cinema_foley.py"), comp, "--bgm", str(bgm_path), "--mood", mood, "--out", mix], proj)
+            bgm_mode = cfg.get("bgmMode", "pure")
+            ok, msg = run_bg_task("foley_bgm", [py, str(SCRIPTS_DIR / "cinema_foley.py"), comp, "--bgm", str(bgm_path), "--bgm-mode", bgm_mode, "--out", mix], proj)
             return self._send(200, json.dumps({"ok": ok, "msg": msg}))
 
         if parsed.path == "/api/run":
@@ -770,7 +771,7 @@ class StudioHandler(BaseHTTPRequestHandler):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="CineFlow v2.1 Interactive Visual Studio")
+    ap = argparse.ArgumentParser(description="CineFlow v4.0 Interactive Visual Studio")
     ap.add_argument("project_dir", help="Project folder containing comp.html")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true")
@@ -783,7 +784,7 @@ def main():
 
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), StudioHandler)
     url = f"http://127.0.0.1:{args.port}/"
-    print(f"CineFlow v2.1 Studio running at {url}  (project: {proj})", flush=True)
+    print(f"CineFlow v4.0 Studio running at {url}  (project: {proj})", flush=True)
     if not args.no_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     try:

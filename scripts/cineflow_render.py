@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
 """
-cineflow_render.py — CineFlow v2.0 Optical Rotary-Shutter Linear-Light Renderer.
+cineflow_render.py — CineFlow v4.0 Optical Rotary-Shutter Linear-Light Renderer.
 
 Features (100% original commercial-safe implementation):
 - 180-deg (or custom) Trapezoidal Rotary Cinema Shutter integrated in IEC 61966-2-1 Linear RGB
 - Adaptive sub-frame sampling (4..48) via window.__cineMotion(t0, t1)
-- Endpoint identity check skips shutter on dead-still frames (2x-4x speedup + razor-sharp holds)
+- Low-motion single-frame bypass (< 2.5px shutter travel captures 1 razor-sharp frame: 2.5x-4x speedup!)
+- Endpoint identity check skips shutter on dead-still frames
 - Cut-aware discontinuity guard keeps hard cuts crisp (never smears across cuts)
 - Native Windows/macOS/Linux file:/// URI & Windows GlobalMemoryStatusEx worker sizing
-- Strict pixel-still & camera-lock Read Gate for window.__cineMeta.read
-- Built-in --stills contact-sheet mode and --remux fast audio swap
+- Optional Read Window disk audit (off by default for speed; pass --strict-read-freeze or --check-reads)
+- Built-in --stills auto contact-sheet mode and --remux fast audio swap
 
 Usage:
-  python cineflow_render.py comp.html --preview --out preview.mp4 --sfx mix.wav
-  python cineflow_render.py comp.html --stills 0.4,3.5,8.2,12.5,21.5,32.0 --out stills.png
-  python cineflow_render.py comp.html --out film.mp4 --sfx mix.wav
-  python cineflow_render.py comp.html --out film_4k60.mp4 --final --sfx mix.wav
+  python cineflow_render.py comp.html --stills auto --cols 4 --out style_frames.png
+  python cineflow_render.py comp.html --preview --out preview_720p30.mp4 --sfx mix.wav
+  python cineflow_render.py comp.html --out master_1080p30.mp4 --sfx mix.wav
+  python cineflow_render.py comp.html --out master_4k60.mp4 --final --sfx mix.wav
   python cineflow_render.py --remux film.mp4 --sfx mix_v2.wav
 """
 import argparse, asyncio, ctypes, io, json, math, multiprocessing, os, pathlib, shutil, subprocess, sys, time
@@ -125,7 +126,7 @@ class ContractError(Exception):
 async def _worker_loop(job):
     fps, dur, out_dir, shutter = job["fps"], job["dur"], job["frames_dir"], job["shutter"]
     uri = job["uri"]
-    stats = {"captures": 0, "still": 0, "cuts": 0, "errors": [], "hist": {}}
+    stats = {"captures": 0, "still": 0, "single": 0, "cuts": 0, "errors": [], "hist": {}}
     async with async_playwright() as pw:
         state = {}
 
@@ -151,7 +152,9 @@ async def _worker_loop(job):
 
         async def render_one(t, dst):
             if shutter <= 0:
-                open(dst, "wb").write(await snap(t))
+                data = await snap(t)
+                with open(dst, "wb") as fh:
+                    fh.write(data)
                 return
             samples = job["samples"]
             if has_motion:
@@ -161,13 +164,23 @@ async def _worker_loop(job):
                 )
                 if isinstance(far, str):
                     raise ContractError(f"__cineMotion({ta:.4f},{tb:.4f}) returned {far} at t={t:.3f}s")
-                samples = min(job["smax"], max(job["smin"], math.ceil(far * job["scale"] / job["gap"])))
+                travel_px = far * job["scale"]
+                # v4.0 Fast-Path: sub-blur micro-motion (< still_threshold px) captures 1 razor-sharp frame directly
+                if travel_px < job["still_threshold"]:
+                    data = await snap(t)
+                    with open(dst, "wb") as fh:
+                        fh.write(data)
+                    stats["single"] += 1
+                    stats["hist"][1] = stats["hist"].get(1, 0) + 1
+                    return
+                samples = min(job["smax"], max(job["smin"], math.ceil(travel_px / job["gap"])))
 
             ts = [min(max(t + open_sec * ((k + 0.5) / samples - 0.5), 0.0), dur - 1e-6) for k in range(samples)]
             p0 = await snap(ts[0])
             p1 = await snap(ts[-1])
             if p0 == p1:
-                open(dst, "wb").write(p0)
+                with open(dst, "wb") as fh:
+                    fh.write(p0)
                 stats["still"] += 1
                 return
             mid = [await snap(tk) for tk in ts[1:-1]]
@@ -316,7 +329,7 @@ async def render_stills(uri, times, out_path, w, h, cols):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="CineFlow v2.0 Optical Rotary-Shutter Renderer")
+    ap = argparse.ArgumentParser(description="CineFlow v4.0 Optical Rotary-Shutter Renderer")
     ap.add_argument("comp", nargs="?")
     ap.add_argument("--out", default="draft.mp4")
     ap.add_argument("--stills", default=None, help="Comma-separated times (s) to render a quick contact sheet instead of video")
@@ -328,6 +341,7 @@ def main():
     ap.add_argument("--shutter", type=float, default=180.0, help="Rotary shutter angle in degrees (0 = off)")
     ap.add_argument("--samples", type=int, default=8)
     ap.add_argument("--gap", type=float, default=5.5, help="Max px gap between sub-frame captures")
+    ap.add_argument("--still-threshold", type=float, default=2.5, help="Single-frame capture threshold in px when motion is sub-blur (default 2.5px)")
     ap.add_argument("--smin", type=int, default=4)
     ap.add_argument("--smax", type=int, default=48)
     ap.add_argument("--workers", type=int, default=None)
@@ -339,6 +353,8 @@ def main():
     ap.add_argument("--recycle", type=int, default=160)
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--keep-frames", action="store_true")
+    ap.add_argument("--check-reads", action="store_true", help="Run post-render disk PNG comparison across read windows")
+    ap.add_argument("--strict-read-freeze", action="store_true", help="Legacy: fail render if read windows have any living background motion")
     ap.add_argument("--remux", default=None, metavar="MP4", help="Fast remux new --sfx into existing MP4")
     args = ap.parse_args()
 
@@ -398,7 +414,8 @@ def main():
     job_base = dict(
         uri=uri, frames_dir=frames_dir, abort=abort_flag, fps=args.fps, dur=dur, N=N, n=nw,
         w=W, h=H, scale=args.scale, shutter=args.shutter, samples=max(2, args.samples),
-        gap=args.gap, smin=max(2, args.smin), smax=max(4, args.smax), resume=args.resume, recycle=args.recycle,
+        gap=args.gap, still_threshold=max(0.0, args.still_threshold),
+        smin=max(2, args.smin), smax=max(4, args.smax), resume=args.resume, recycle=args.recycle,
     )
     t0 = time.time()
     with ProcessPoolExecutor(max_workers=nw, mp_context=multiprocessing.get_context("spawn")) as pool:
@@ -417,25 +434,47 @@ def main():
     secs = time.time() - t0
     captures = sum(r["captures"] for r in results)
     still = sum(r["still"] for r in results)
+    single = sum(r.get("single", 0) for r in results)
     cuts = sum(r["cuts"] for r in results)
     errs = [e for r in results for e in r["errors"]]
     hist = {}
     for r in results:
         for k, v in r["hist"].items():
             hist[k] = hist.get(k, 0) + v
-    print(f"Captured {N} frames ({captures} sub-frames; {still} still skipped; {cuts} hard-cuts preserved) in {secs:.1f}s | errors: {errs[:3] or 'none'}")
+    print(f"Captured {N} frames ({captures} sub-frames; {single} low-motion 1-shot; {still} still skipped; {cuts} hard-cuts preserved) in {secs:.1f}s | errors: {errs[:3] or 'none'}")
 
-    # Strict Read Gate verification
-    read_res = check_read_windows(frames_dir, info["read"], args.fps, N, args.scale) if info["read"] else []
+    # Skip heavy post-render disk PNG re-reads unless --check-reads or --strict-read-freeze is requested
+    need_read_check = bool(info["read"] and (args.strict_read_freeze or args.check_reads))
+    read_res = check_read_windows(frames_dir, info["read"], args.fps, N, args.scale) if need_read_check else []
     for r, cm in zip(read_res, info.get("read_cam") or [None] * len(read_res)):
         r["camera_moved"] = cm
-    bad_reads = [r for r in read_res if r["moving"] or r["camera_moved"] is not None]
+    bad_reads = [r for r in read_res if r["moving"] or r["camera_moved"] is not None] if args.strict_read_freeze else []
     for r in read_res:
-        state = "PASS (pixel-still)" if (not r["moving"] and r["camera_moved"] is None) else "FAIL"
-        print(f"  read_gate {r['t0']:.2f}-{r['t1']:.2f}s: {r['same']}/{r['pairs']} identical | {state}")
+        is_still = (not r["moving"] and r["camera_moved"] is None)
+        state = "STILL" if is_still else ("FAIL" if args.strict_read_freeze else "LIVING (bg/camera alive)")
+        print(f"  read_window {r['t0']:.2f}-{r['t1']:.2f}s: {r['same']}/{r['pairs']} identical | {state}")
+
+    # Verify every frame PNG exists and is non-empty before invoking ffmpeg (prevents silent truncation on Windows)
+    missing = [f for f in range(N) if not os.path.exists(os.path.join(frames_dir, f"{f:05d}.png")) or os.path.getsize(os.path.join(frames_dir, f"{f:05d}.png")) == 0]
+    if missing:
+        print(f"Recovering {len(missing)} missing/empty frames before encode: {missing[:10]}", flush=True)
+        async def _repair_missing():
+            async with async_playwright() as pw:
+                br = await pw.chromium.launch()
+                ctx = await br.new_context(viewport={"width": W, "height": H}, device_scale_factor=args.scale)
+                pg = await ctx.new_page()
+                await pg.goto(uri)
+                await pg.evaluate("window.__cineReady")
+                for mf in missing:
+                    await pg.evaluate(f"window.__cineSeek({mf / args.fps:.7f})")
+                    data = await pg.screenshot(type="png")
+                    with open(os.path.join(frames_dir, f"{mf:05d}.png"), "wb") as fh:
+                        fh.write(data)
+                await br.close()
+        asyncio.run(_repair_missing())
 
     final_out = out_path if not bad_reads else os.path.splitext(out_path)[0] + ".FAILED.mp4"
-    cmd = ["ffmpeg", "-v", "error", "-y", "-framerate", str(args.fps), "-i", os.path.join(frames_dir, "%05d.png")]
+    cmd = ["ffmpeg", "-v", "error", "-xerror", "-y", "-framerate", str(args.fps), "-i", os.path.join(frames_dir, "%05d.png")]
     if args.sfx:
         cmd += ["-i", os.path.abspath(args.sfx)]
     preset = "veryfast" if args.preview else "medium"
@@ -455,17 +494,19 @@ def main():
         shutil.rmtree(frames_dir, ignore_errors=True)
 
     meta = {
-        "engine": "CineFlow v2.0",
+        "engine": "CineFlow v4.0",
         "comp": os.path.abspath(args.comp),
         "fps": args.fps,
         "scale": args.scale,
         "size": [round(W * args.scale), round(H * args.scale)],
         "shutter": args.shutter,
         "shutter_profile": "trapezoidal_rotary_linear_light",
+        "still_threshold_px": args.still_threshold,
         "samples": "adaptive" if info["hasMotion"] else args.samples,
         "samples_histogram": {str(k): hist[k] for k in sorted(hist)},
         "workers": nw,
         "frames": N,
+        "single_frames": single,
         "still_frames": still,
         "cut_frames": cuts,
         "captures": captures,

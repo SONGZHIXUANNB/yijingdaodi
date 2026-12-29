@@ -1,42 +1,24 @@
 #!/usr/bin/env python3
 """
-init_cineflow.py — Scaffold a CineFlow v2.1 standalone HTML + Blender 3D continuous-take project.
-Supports both 16:9 horizontal and 9:16 vertical aspect ratios, pure-text concept mode (zero photos),
-optional user photos/videos, and live-editable `project_config.json` for CineFlow Studio.
+init_cineflow.py — Scaffold a CineFlow v5.5 standalone HTML continuous-take project.
+Defaults to Route A1/A2 (Unified World Director Camera + 2.5D Pinhole Parallax + Interactive Text + Swiss-industrial vector morphing, CPU-friendly & 3D-ready);
+copies `cineflow.js` + `cineflow-director.js` + `cineflow-vectors.js` + `cineflow-layouts.js`, stubs `music_grid.js` / `user_assets.js` / `track_anchors.js`,
+supports 16:9 / 9:16, live-action video inserts, and optional Blender 3D (`--with-3d`).
 
 Usage:
-  python init_cineflow.py <project_dir> --palette obsidian-optics --aspect 16:9 --concept
-  python init_cineflow.py <project_dir> --palette studio-ceramic --aspect 9:16 --concept
+  python init_cineflow.py <project_dir> --palette obsidian-optics --aspect 16:9
+  python init_cineflow.py <project_dir> --palette studio-ceramic --aspect 9:16 --with-3d
 """
-import argparse, json, os, pathlib, shutil
-import numpy as np
-from PIL import Image
+import argparse, json, pathlib, shutil
 
 SKILL_ROOT = pathlib.Path(__file__).resolve().parent.parent
-
-
-def build_mosaic_assets(hero_img_path, out_dir):
-    out_dir = pathlib.Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    hero = Image.open(hero_img_path).convert("RGB")
-    hero.resize((96, 64), Image.Resampling.BOX).save(out_dir / "hero_96.png")
-    blocks = {}
-    for cols, rows in [(12, 8), (24, 16), (48, 32)]:
-        small = hero.resize((cols, rows), Image.Resampling.BOX)
-        arr = np.asarray(small, dtype=np.float32) / 255.0
-        lum = 0.2126 * arr[..., 0] + 0.7152 * arr[..., 1] + 0.0722 * arr[..., 2]
-        lo, hi = float(np.percentile(lum, 2.0)), float(np.percentile(lum, 99.2))
-        lum_n = np.clip((lum - lo) / max(hi - lo, 1e-4), 0.0, 1.0)
-        blocks[f"{cols}x{rows}"] = {"cols": cols, "rows": rows, "v": [int(round(v * 255)) for v in lum_n.flatten()]}
-    (out_dir / "hero.blocks.js").write_text("window.CF_MOSAIC = " + json.dumps(blocks, separators=(",", ":")) + ";\n", encoding="utf-8")
-    print(f"wrote hero_96.png + hero.blocks.js into {out_dir}")
 
 
 def write_default_blender_plan(proj, palette, aspect):
     plan = {
         "palette": palette,
         "aspect": aspect,
-        "notes": "CineFlow v2.1 Blender 3D Optical Bake Plan. Run --lookdev first for Gate 2 sign-off, then --quality draft / studio.",
+        "notes": "Optional CineFlow v4.0 GPU 3D Bake Plan. Run --lookdev first, then --quality draft / studio.",
         "shots": [
             {"id": "hero_prism", "preset": "prism_refract", "frames": 60, "fps": 30, "transparent": True},
             {"id": "portal_dive", "preset": "portal_corridor", "frames": 60, "fps": 30, "transparent": True},
@@ -51,17 +33,19 @@ def write_default_blender_plan(proj, palette, aspect):
 def write_default_project_config(proj, palette, aspect):
     w, h = (1080, 1920) if aspect == "9:16" else (1920, 1080)
     cfg = {
+        "version": "5.5",
         "aspect": aspect,
         "width": w,
         "height": h,
         "palette": palette,
-        "mood": "dark" if palette == "obsidian-optics" else "ceramic",
+        "bgmMode": "pure",
+        "mood": "none",
         "tempoScale": 1.0,
         "readHoldExtraSec": 0.0,
         "lines": [
-            {"id": "hook", "title": "光穿过结构", "sub": "CONCEPT FILM · CHAPTER 01"},
-            {"id": "turn", "title": "所有复杂，归于秩序", "sub": "CONTINUOUS OPTICAL TAKE"},
-            {"id": "seal", "title": "一镜成形", "sub": "CINEFLOW v2.1"},
+            {"id": "hook", "title": "光穿过结构", "sub": "CONTINUOUS TAKE · CHAPTER 01"},
+            {"id": "turn", "title": "所有复杂，归于秩序", "sub": "INFINITE EDITORIAL CANVAS"},
+            {"id": "seal", "title": "一镜成形", "sub": "CINEFLOW v5.5"},
         ],
     }
     cfg_json = proj / "project_config.json"
@@ -73,12 +57,12 @@ def write_default_project_config(proj, palette, aspect):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Scaffold CineFlow v2.1 project (16:9 / 9:16 + Blender 3D + Studio Config)")
+    ap = argparse.ArgumentParser(description="Scaffold CineFlow v5.5 project (Unified 3D-Ready Director + Vector Morph + Optional Blender/Live-Action)")
     ap.add_argument("project_dir")
     ap.add_argument("--palette", default="obsidian-optics", help="Default palette")
     ap.add_argument("--aspect", default="16:9", choices=["16:9", "9:16"], help="Canvas aspect ratio (16:9 or 9:16)")
-    ap.add_argument("--concept", action="store_true", help="Create default blender/bake_plan.json for pure-text conceptual film")
-    ap.add_argument("--mosaic", default=None, help="Optional hero image path to build mosaic assets")
+    ap.add_argument("--concept", action="store_true", help="Backward-compatible flag for editorial concept project")
+    ap.add_argument("--with-3d", action="store_true", help="Also generate optional blender/bake_plan.json for GPU 3D shots")
     args = ap.parse_args()
 
     proj = pathlib.Path(args.project_dir)
@@ -87,24 +71,34 @@ def main():
     (proj / "blender").mkdir(parents=True, exist_ok=True)
     (proj / "audit").mkdir(parents=True, exist_ok=True)
     shutil.copy2(SKILL_ROOT / "engine" / "cineflow.js", proj / "cineflow.js")
+    director_src = SKILL_ROOT / "engine" / "cineflow-director.js"
+    if director_src.exists():
+        shutil.copy2(director_src, proj / "cineflow-director.js")
+    vectors_src = SKILL_ROOT / "engine" / "cineflow-vectors.js"
+    if vectors_src.exists():
+        shutil.copy2(vectors_src, proj / "cineflow-vectors.js")
+    layouts_src = SKILL_ROOT / "engine" / "cineflow-layouts.js"
+    if layouts_src.exists():
+        shutil.copy2(layouts_src, proj / "cineflow-layouts.js")
 
-    assets_js = proj / "blender" / "blender_assets.js"
-    if not assets_js.exists():
-        assets_js.write_text("window.CF_BLENDER = {};\n", encoding="utf-8")
-    user_assets_js = proj / "assets" / "user_assets.js"
-    if not user_assets_js.exists():
-        user_assets_js.write_text("window.CF_ASSETS = {};\n", encoding="utf-8")
+    for rel, content in [
+        ("blender/blender_assets.js", "window.CF_BLENDER = {};\n"),
+        ("assets/user_assets.js", "window.CF_ASSETS = {};\n"),
+        ("assets/track_anchors.js", "window.CF_TRACKS = {};\n"),
+        ("music_grid.js", "window.CF_MUSIC = null;\n"),
+    ]:
+        p = proj / rel
+        if not p.exists():
+            p.write_text(content, encoding="utf-8")
 
     write_default_project_config(proj, args.palette, args.aspect)
-    if args.concept:
+    if args.with_3d:
         write_default_blender_plan(proj, args.palette, args.aspect)
 
     studio_py = SKILL_ROOT / "scripts" / "cineflow_studio.py"
     bat = proj / "打开CineFlow工作台.bat"
     bat.write_text(f'@echo off\r\nchcp 65001 >nul\r\ncd /d "%~dp0"\r\npython "{studio_py}" "."\r\npause\r\n', encoding="utf-8")
-    print(f"Scaffolded CineFlow v2.1 project at {proj} ({args.aspect}, palette={args.palette})")
-    if args.mosaic:
-        build_mosaic_assets(args.mosaic, proj / "photos")
+    print(f"Scaffolded CineFlow v5.5 project at {proj} ({args.aspect}, palette={args.palette}, 3d={args.with_3d})")
 
 
 if __name__ == "__main__":

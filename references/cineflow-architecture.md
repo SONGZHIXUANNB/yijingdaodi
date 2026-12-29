@@ -1,25 +1,24 @@
-# CineFlow v2.0 Optical Architecture & Craft Notes
+# CineFlow v3.5 Optical Architecture & Craft Notes
 
-## 1. Trapezoidal Rotary Shutter Integration (`cineflow_render.py`)
+## 1. Trapezoidal Rotary Shutter Integration (`scripts/cineflow_render.py`)
 A standard 30 fps frame capture freezes an infinitesimal instant (`0°` shutter), turning any movement above `80 px/frame` into strobing discrete ghost steps.
-CineFlow v2.0 integrates `S ∈ [4, 48]` sub-frames centered around frame time `t` across `±(shutter / 720) / fps`:
-1. Each sub-frame is converted from sRGB to floating-point **Linear RGB** (`IEC 61966-2-1`) so bright highlights (e.g., incandescent blackbody gold `#fff9e2` or laser hotspots) streak with realistic photographic energy rather than dark gamma-collapsed trails.
+CineFlow integrates `S ∈ [4, 48]` sub-frames centered around frame time `t` across `±(shutter / 720) / fps`:
+1. Each sub-frame is converted from sRGB to floating-point **Linear RGB** (`IEC 61966-2-1`) so bright highlights streak with realistic photographic energy rather than dark gamma-collapsed trails.
 2. Sub-frames are weighted by a **trapezoidal rotary shutter kernel** (`[0.55, 0.85, 1.0, ..., 1.0, 0.85, 0.55]`), eliminating hard leading/trailing boxcar steps on fast streaks.
-3. **Cut preservation**: if any adjacent pair inside the shutter window has `>= 3.2×` larger downsampled luma delta than every other pair, integration drops the far side of the edit so hard cuts never bleed into 1-frame dissolves.
-4. **Still-frame short-circuit**: endpoints `(t0, t1)` are captured first; byte-identical endpoints skip interior captures completely.
+3. **Cut preservation**: if any adjacent pair inside the shutter window has `>= 3.2×` larger downsampled luma delta than every other pair, integration drops the far side of the edit so intentional hard cuts never bleed into 1-frame dissolves.
+4. **Still-frame short-circuit & Living Read Windows**: identical endpoints skip interior captures automatically. By default, CineFlow v3.5 allows gentle living background/camera drift (`LIVING`) during reading windows while foreground typography stays steady (pass `--strict-read-freeze` only when 100% pixel-frozen holds are explicitly desired).
 
-## 2. Second-Order Physics & Low-`t80` Asymmetric Motion (`engine/cineflow.js`)
-- Symmetric S-curves (`smoothstep`, `cubicInOut`) spend ~70% of duration reaching 80% distance (`t80 ≈ 0.67–0.71`), making UI transitions feel sluggish and web-like.
-- Reserve `CF.curve.cinemaInOut` for whole-camera departures/arrivals; drive foreground snaps, container morphs, and caliper locks with `CF.curve.snap` (`t80 = 0.23`), `CF.curve.whip`, or `CF.spring(tau, zeta, omega)`.
-- Break rigid brick movement with `CF.staggerCorners` (`ω = [14.0, 18.5, 12.5, 20.5]`, `delays = [0, 32, 58, 18] ms`): the four corners accelerate, overshoot, and lock asynchronously like live optical hardware.
+## 2. Continuous-Momentum Spline Camera & Editorial Layout Kit (`engine/cineflow.js` + `engine/cineflow-layouts.js`)
+- **C¹ Velocity Continuity (`CF.cameraSplineAt`)**: Fritsch-Carlson monotonic cubic Hermite tangents in log-zoom space preserve momentum across chapters without inter-beat stutter.
+- **Low-`t80` Asymmetric Motion**: reserve `CF.curve.cinemaInOut` for camera departures/arrivals; drive foreground snaps, container morphs, and number ascensions with `CF.curve.snap` (`t80 = 0.23`), `CF.curve.whip`, or `CF.spring(tau, zeta, omega)`.
+- **BGM-Driven Reactivity**: consume `window.CF_MUSIC` directly via `CF.musicEnergyAt(t, CF_MUSIC)`, `CF.musicPulseAt(t, CF_MUSIC)`, `CF.musicSectionAt(t, CF_MUSIC)`, and `CF.snapToHit(t, CF_MUSIC)`.
+- **Spatial Carry & Living Atmosphere**: compose chapters inside ONE unified world using `CFLayouts` (`monumentalType`, `swissAsymmetric`, `continuousTimeline`, `metricKineticTicker`, `typographicPortal`, `editorialMatrix`, `mediaStage`) plus `CF.livingDrift`, `CF.typographicPortal`, `CF.wipeMask`, `CF.clipSpeedRamp`, and `CF.whipBridge`.
 
-## 3. Native SVG Optical Material Pipeline (Zero Fake Canvas 3D)
-- **Blackbody Thermal Mapping**: luminance `feColorMatrix` → 48-step `feComponentTransfer` (`CF.buildSvgThermalTable(CF.spectrum.blackbody)`).
-- **Pixel-Accurate Luminance Cooling**: `feColorMatrix type="luminanceToAlpha"` → `feComponentTransfer` linear `feFuncA` (`slope = -9, intercept = 9 * thr`) → `feGaussianBlur stdDeviation="3.5" edgeMode="duplicate"` → `feComposite operator="in"`. Shadows cool into razor-sharp true photography first; bright glowing structures cool last. Switch directly to `filter: none` once `thr >= 1.12` so settled photography renders at native sharpness.
-- **Traveling Optical Focus Rack (`CF.opticalFocusBlur`)**: during lateral gallery sweeps, apply subtle distance-based optical defocus (`0..4.2 px`) to peripheral cards while keeping the camera-targeted card at exact `0.0 px` razor focus.
-- **No 3D Transforms on DOM Text/Photos**: keep all world motion in crisp 2D affine matrices (`CF.depthMatrix`) and omit `will-change` on scaled text/photos to prevent Chromium raster softness.
+## 3. Native SVG Optical Material Pipeline & Crisp Typography
+- **Blackbody Thermal Mapping & Luminance Cooling**: `CF.buildSvgThermalTable(CF.spectrum.blackbody)` + SVG `luminanceToAlpha` filters for crisp photographic cooling reveals.
+- **Traveling Optical Focus Rack (`CF.opticalFocusBlur` & `CF.timelineTrack`)**: apply distance-based optical defocus (`0..4.2 px`) to peripheral cards/timeline nodes while keeping the camera-targeted element at exact `0.0 px` razor focus.
+- **No 3D Transforms on Crisp Reading Text/UI**: keep world motion in crisp 2D affine matrices (`CF.depthMatrix`) and avoid `will-change` on scaled text to prevent Chromium raster softness.
 
-## 4. Clean Acoustic Separation (`cinema_foley.py`)
-- Reserve sub-100 Hz weight for **at most ONE primary sub-ignition impact**.
-- High-pass the foley bus at `220 Hz` (4th-order Butterworth) with a `+3.5 dB` presence air shelf above `3.5 kHz`.
-- Pair every declared `read` window with a genuine silence gate (`quiet_ratio >= 0.25`) so peak transients feel dramatically louder without pushing master peak above `-4.2 dBFS`.
+## 4. Live-Action Stitching & Clean Audio (`scripts/footage_stitch.py` + `scripts/cinema_foley.py`)
+- **Route C/D Live-Action Continuity**: `footage_stitch.py` executes deterministic monotonic speed ramps plus `whip_pan` (1D directional blur), `zoom_dive` (radial streak blur), `luma_wipe`, and `occlude_wipe` seams snapped to `music-grid.json`.
+- **BGM-First Clean Audio (`cinema_foley.py`)**: default `--bgm-mode pure` preserves full musical continuity and dynamics without punching artificial silence holes or adding synthetic tonal beeps. Optional `--bgm-mode accent` layers restrained 220 Hz high-passed non-tonal transitions; `--voiceover` applies smooth auto-ducking. Master output is safety-limited below `-1.0 dBFS` with zero clipped samples.
