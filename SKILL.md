@@ -67,7 +67,7 @@ python scripts/track_anchors.py <project_dir> --id target_pin --src path/to/vide
 python scripts/design_system.py apply obsidian-optics <project_dir>/comp.html --cjk C:\Windows\Fonts\NotoSansSC-VF.ttf --extra-text <project_dir>/字幕.srt
 python scripts/cineflow_render.py <project_dir>/comp.html --stills <comma_times> --cols 4 --width 960 --height 540 --out <project_dir>/style_frames.png
 ```
-> **硬卡点**：亲自用 `read_file` 高清核看 `style_frames.png`；**若 `read_file` 返回 `omitted: unavailable`，必须改调全局看图脚本** `python "C:\Users\017421\.gemini\config\skills\local-vision-qa\scripts\vision_inspect.py" "<style_frames.png>" --prompt "逐格检查图文重叠、对比度、塑料感元素、构图完整度与视觉瑕疵"`（严禁盲猜画面），重点客观查杀**图文重叠、对比度偏弱、塑料感元素、长段静滞与高潮力度**，如实告知优缺点并修掉硬伤后展示给用户确认。
+> **硬卡点**：亲自用 `read_file` 高清核看 `style_frames.png`；**若 `read_file` 返回 `omitted: unavailable`，必须改调仓库内置看图脚本** `python scripts/vision_inspect.py "<style_frames.png>" --prompt "逐格检查图文重叠、对比度、塑料感元素、构图完整度与视觉瑕疵"`（需配置环境变量 `GEMINI_API_KEY`，严禁盲猜画面），重点客观查杀**图文重叠、对比度偏弱、塑料感元素、长段静滞与高潮力度**，如实告知优缺点并修掉硬伤后展示给用户确认。
 
 ### 🔵 Gate 3 · 全片 BGM 混音 + `30fps` 丝滑低分带声预览 + 导演级客观自检
 ```powershell
@@ -81,7 +81,7 @@ python scripts/cineflow_render.py <project_dir>/comp.html --width 960 --height 5
 # 3. [可选] 启动本地 Studio 工作台实时拖轴微调
 python scripts/cineflow_studio.py <project_dir>
 ```
-> **强制客观导演自检（交付 Gate 3 前必做）**：用 `read_file` 亲自审看预览片；**若 `read_file` 屏蔽本地像素（`omitted: unavailable`），必须改调** `python "C:\Users\017421\.gemini\config\skills\local-vision-qa\scripts\vision_inspect.py" "<preview.mp4>" --video-frames 12 --prompt "逐格检查主体一致性、节奏停滞、转场衔接、黑边/虚焦与视觉瑕疵"` 进行真实像素核验，**严禁阿谀奉承、盲猜或盲目夸赞**，客观列出流畅度、节奏停滞点、高潮冲击力与剩余微瑕，再交由用户评审。**防上下文撑爆约束**：对 60s+ 长片的二轮及后续定点修瑕验收，优先抽取改动时间点的关键帧拼图（`--stills` / `ffmpeg` 拼图）+ 仅裁局部改动区间的超短带声片段核验，禁止高 FPS 反复全量读入整条长片。
+> **强制客观导演自检（交付 Gate 3 前必做）**：用 `read_file` 亲自审看预览片；**若 `read_file` 屏蔽本地像素（`omitted: unavailable`），必须改调仓库内置看图脚本** `python scripts/vision_inspect.py "<preview.mp4>" --video-frames 12 --prompt "逐格检查主体一致性、节奏停滞、转场衔接、黑边/虚焦与视觉瑕疵"` 进行真实像素核验，**严禁阿谀奉承、盲猜或盲目夸赞**，客观列出流畅度、节奏停滞点、高潮冲击力与剩余微瑕，再交由用户评审。**防上下文撑爆约束**：对 60s+ 长片的二轮及后续定点修瑕验收，优先抽取改动时间点的关键帧拼图（`--stills` / `ffmpeg` 拼图）+ 仅裁局部改动区间的超短带声片段核验，禁止高 FPS 反复全量读入整条长片。
 
 ### 🟣 Gate 4 · 180° 线性光旋转快门高清终版 + 7 维硬底线与连续性验收
 ```powershell
@@ -119,6 +119,7 @@ python scripts/cine_audit.py verify <project_dir>/master_1080p30.mp4 --comp <pro
 | `scripts/cinema_foley.py` | BGM 优先混音器（`--bgm-mode pure|accent`、原曲保护、旁白自动闪避） |
 | `scripts/cineflow_render.py` | 180° 线性光旋转快门渲染器（低速 `< 2.5px` 单帧直出 3× 提速 + `--stills` / `--preview` / `--final` / `--remux`） |
 | `scripts/cine_audit.py` | **v5.6 7 维硬底线与连续性验收**（含 12/45/43 黄金呼吸配比与视觉预判瞬态对齐率）+ `probe` 诊断 + `ref` 参考片拆解 |
+| `scripts/vision_inspect.py` | 本地图片与 MP4 抽帧自动视觉质检脚本（基于 `google-genai` Interactions API，需配置 `GEMINI_API_KEY`，解决本地图不可见时的真实像素自检） |
 | `scripts/design_system.py` | WCAG 配色检查 + OFL & 本地 CJK 字体自动 WOFF2 子集内联生成 `theme.js`（支持独立可选的 `aurora-launch` 皮肤） |
 | `scripts/cineflow_studio.py` | 本地 60fps 可视化工作台 GUI |
 | `scripts/init_cineflow.py` | **v5.6 工程初始化脚手架**（自动复制 4 个 engine 文件） |
