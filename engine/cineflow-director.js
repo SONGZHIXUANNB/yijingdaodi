@@ -2071,9 +2071,9 @@
   function drawPageCurl(ctx, W, H, u, {
     bgFront = '#f3f1ec',
     bgBack = '#121212',
-    backSideColors = ['#cfd4df', '#fbfcff', '#c4cad8', '#7d8394'],
-    tiltRad = -0.15,
-    curlWidth = 220,
+    backSideColors = ['#d8dde8', '#fcfdff', '#ccd2e0', '#8d94a6'],
+    tiltRad = -0.13,
+    curlWidth = 138,
     drawFront = null,
     drawBack = null,
     alpha = 1
@@ -2087,8 +2087,9 @@
       : lerp(0.08, 1.0, Math.pow(clamp((p - 0.20) / 0.80, 0, 1), 1.95));
 
     const foldX = lerp(W * 1.08, -W * 0.22, sweepU);
-    const rollW = curlWidth * (0.45 + 0.75 * Math.sin(clamp(sweepU, 0, 1) * Math.PI));
-    const diag = Math.hypot(W, H) * 1.4;
+    const rollEnv = Math.sin(clamp(sweepU, 0, 1) * Math.PI);
+    const rollW = curlWidth * (0.22 + 0.78 * Math.pow(rollEnv, 0.75));
+    const diag = Math.hypot(W, H) * 1.45;
     const tx = Math.sin(tiltRad), ty = Math.cos(tiltRad);
     const nx = Math.cos(tiltRad), ny = -Math.sin(tiltRad);
 
@@ -2124,7 +2125,7 @@
       if (typeof drawFront === 'function') {
         ctx.save();
         // Slight counter-tilt as page begins lifting
-        const liftRot = tiltRad * 0.22 * smooth(0.0, 0.35, p);
+        const liftRot = tiltRad * 0.18 * smooth(0.0, 0.35, p);
         if (Math.abs(liftRot) > 1e-4) {
           ctx.translate(W * 0.5, H * 0.5);
           ctx.rotate(liftRot);
@@ -2137,32 +2138,40 @@
     }
 
     // 3. Soft directional drop-shadow cast by the curling paper cylinder onto the back layer
-    if (sweepU > 0.01 && sweepU < 0.99) {
+    if (sweepU > 0.01 && sweepU < 0.99 && rollW > 2) {
       ctx.save();
       ctx.translate(foldX, H * 0.5);
       ctx.rotate(-tiltRad);
 
-      const shadowW = rollW * 0.85;
+      const shadowW = rollW * 1.05;
       const sg = ctx.createLinearGradient(0, 0, shadowW, 0);
-      sg.addColorStop(0, 'rgba(0, 0, 0, 0.52)');
-      sg.addColorStop(0.45, 'rgba(0, 0, 0, 0.18)');
+      sg.addColorStop(0, 'rgba(0, 0, 0, 0.44)');
+      sg.addColorStop(0.35, 'rgba(0, 0, 0, 0.16)');
       sg.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = sg;
       ctx.fillRect(0, -diag, shadowW, diag * 2);
 
-      // 4. Cylindrical curled paper back-face with smooth studio specular highlight
-      const cg = ctx.createLinearGradient(-rollW, 0, 4, 0);
-      cg.addColorStop(0, backSideColors[3] || '#7d8394');
-      cg.addColorStop(0.28, backSideColors[0] || '#cfd4df');
-      cg.addColorStop(0.62, backSideColors[1] || '#fbfcff');
-      cg.addColorStop(0.88, backSideColors[2] || '#c4cad8');
-      cg.addColorStop(1, backSideColors[3] || '#7d8394');
+      // Subtle occlusion shading onto front sheet just left of the cylinder back edge
+      const preShadowW = rollW * 0.55;
+      const psg = ctx.createLinearGradient(-rollW - preShadowW, 0, -rollW, 0);
+      psg.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      psg.addColorStop(1, 'rgba(0, 0, 0, 0.14)');
+      ctx.fillStyle = psg;
+      ctx.fillRect(-rollW - preShadowW, -diag, preShadowW, diag * 2);
+
+      // 4. Sleek cylindrical curled paper back-face with silky 5-stop specular highlight
+      const cg = ctx.createLinearGradient(-rollW, 0, 2, 0);
+      cg.addColorStop(0, backSideColors[3] || '#8d94a6');
+      cg.addColorStop(0.22, backSideColors[0] || '#d8dde8');
+      cg.addColorStop(0.56, backSideColors[1] || '#fcfdff');
+      cg.addColorStop(0.84, backSideColors[2] || '#ccd2e0');
+      cg.addColorStop(1, backSideColors[3] || '#8d94a6');
       ctx.fillStyle = cg;
       ctx.fillRect(-rollW, -diag, rollW, diag * 2);
 
-      // Crisp specular crease lip at the fold tangent
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-      ctx.lineWidth = 1.5;
+      // Crisp hairline specular crease lip at the fold tangent
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.52)';
+      ctx.lineWidth = 1.25;
       ctx.beginPath();
       ctx.moveTo(0, -diag);
       ctx.lineTo(0, diag);
@@ -2205,21 +2214,21 @@
       const r = lerp(maxRadius, baseRadius, shrinkU);
       const fade = smooth(0.0, 0.14, p) * (1 - smooth(0.68, 1.0, p));
       if (fade > 0.004) {
-        ctx.globalAlpha *= fade;
         const grad = _makeMultiStopGradient(ctx, cx - r, cy, cx + r, cy, strokeColors);
-        // Outer luminous bloom pass
-        _traceMotifPath(ctx, shape, cx, cy, r, pinch);
-        ctx.strokeStyle = grad;
-        ctx.lineWidth = lineWidth * 3.4;
-        ctx.globalAlpha *= 0.26;
-        ctx.stroke();
-
-        // Crisp hairline primary outline
-        ctx.globalAlpha = alpha * fade;
-        _traceMotifPath(ctx, shape, cx, cy, r, pinch);
-        ctx.strokeStyle = grad;
-        ctx.lineWidth = lineWidth;
-        ctx.stroke();
+        // Silky 3-pass exponential optical bloom (wide soft halo -> mid glow -> luminous hairline)
+        const passes = [
+          [lineWidth * 8.5, 0.10],
+          [lineWidth * 3.8, 0.24],
+          [lineWidth * 1.15, 0.92]
+        ];
+        ctx.lineJoin = 'round';
+        for (let k = 0; k < passes.length; k++) {
+          ctx.globalAlpha = alpha * fade * passes[k][1];
+          _traceMotifPath(ctx, shape, cx, cy, r, pinch);
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = passes[k][0];
+          ctx.stroke();
+        }
       }
       ctx.restore();
       return { radius: r, covered: false, alpha: fade };
@@ -2333,28 +2342,28 @@
       ctx.rotate(spinRot);
       const g = _makeMultiStopGradient(ctx, -ringR, 0, ringR, 0, colors);
 
-      // Soft outer halo bloom
-      ctx.globalAlpha = alpha * ringFade * 0.28;
-      ctx.strokeStyle = g;
-      ctx.lineWidth = (10 + ringStart * 8) * Math.min(2.2, ringScale);
-      ctx.beginPath();
-      ctx.arc(0, 0, ringR, 0, sweepAng);
-      ctx.stroke();
+      // Silky 3-pass exponential neon bloom (wide atmosphere -> mid halo -> crisp luminous rim)
+      const scW = Math.min(2.1, ringScale);
+      const bloomPasses = [
+        [28 * scW, 0.09],
+        [13 * scW, 0.22],
+        [4.0 * scW, 0.94]
+      ];
+      for (let b = 0; b < bloomPasses.length; b++) {
+        ctx.globalAlpha = alpha * ringFade * bloomPasses[b][1];
+        ctx.strokeStyle = g;
+        ctx.lineWidth = bloomPasses[b][0];
+        ctx.beginPath();
+        ctx.arc(0, 0, ringR, 0, sweepAng);
+        ctx.stroke();
+      }
 
-      // Primary neon rim
-      ctx.globalAlpha = alpha * ringFade * 0.95;
-      ctx.strokeStyle = g;
-      ctx.lineWidth = 3.2 * Math.min(2.0, ringScale);
-      ctx.beginPath();
-      ctx.arc(0, 0, ringR, 0, sweepAng);
-      ctx.stroke();
-
-      // Hot white core highlight on leading half
-      ctx.globalAlpha = alpha * ringFade * 0.55;
+      // Hot white inner specular filament on leading arc
+      ctx.globalAlpha = alpha * ringFade * 0.72;
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.25;
+      ctx.lineWidth = 1.45 * Math.min(1.6, ringScale);
       ctx.beginPath();
-      ctx.arc(0, 0, ringR, sweepAng * 0.55, sweepAng);
+      ctx.arc(0, 0, ringR, sweepAng * 0.52, sweepAng);
       ctx.stroke();
       ctx.restore();
     }
@@ -2751,19 +2760,19 @@
       ctx.lineDashOffset = -(t * speed * perim);
     }
 
-    // Soft outer aurora bloom
-    ctx.globalAlpha = alpha * 0.28;
-    _roundedRectPath(ctx, x, y, w, h, radius);
-    ctx.strokeStyle = grad;
-    ctx.lineWidth = glowWidth;
-    ctx.stroke();
-
-    // Razor-sharp 1-2px aurora hairline
-    ctx.globalAlpha = alpha;
-    _roundedRectPath(ctx, x, y, w, h, radius);
-    ctx.strokeStyle = grad;
-    ctx.lineWidth = lineWidth;
-    ctx.stroke();
+    // Silky 3-pass aurora bloom (soft wide halo -> mid aura -> razor-sharp 1-2px hairline)
+    const passes = [
+      [glowWidth * 2.1, 0.11],
+      [glowWidth, 0.24],
+      [lineWidth, 1.0]
+    ];
+    for (let k = 0; k < passes.length; k++) {
+      ctx.globalAlpha = alpha * passes[k][1];
+      _roundedRectPath(ctx, x, y, w, h, radius);
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = passes[k][0];
+      ctx.stroke();
+    }
 
     if (useDash) ctx.setLineDash([]);
     ctx.restore();
@@ -2889,17 +2898,25 @@
     ctx.save();
     ctx.globalAlpha *= alpha;
 
-    // Soft elevated studio shadow underneath the 3D frame
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(tl.x, tl.y + 24);
-    ctx.lineTo(tr.x, tr.y + 24);
-    ctx.lineTo(br.x, br.y + 32);
-    ctx.lineTo(bl.x, bl.y + 32);
-    ctx.closePath();
-    ctx.fillStyle = dark ? 'rgba(0, 0, 0, 0.55)' : 'rgba(30, 40, 72, 0.10)';
-    ctx.fill();
-    ctx.restore();
+    // Multi-pass soft studio elevation shadow underneath the 3D frame (zero harsh cutout edge)
+    const shadowLayers = [
+      { pad: 34, dy: 42, a: dark ? 0.16 : 0.035 },
+      { pad: 18, dy: 28, a: dark ? 0.24 : 0.055 },
+      { pad: 6,  dy: 16, a: dark ? 0.34 : 0.075 }
+    ];
+    for (let s = 0; s < shadowLayers.length; s++) {
+      const L = shadowLayers[s];
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(tl.x - L.pad, tl.y + L.dy - L.pad * 0.4);
+      ctx.lineTo(tr.x + L.pad, tr.y + L.dy - L.pad * 0.4);
+      ctx.lineTo(br.x + L.pad, br.y + L.dy + L.pad * 0.5);
+      ctx.lineTo(bl.x - L.pad, bl.y + L.dy + L.pad * 0.5);
+      ctx.closePath();
+      ctx.fillStyle = dark ? `rgba(0, 0, 0, ${L.a})` : `rgba(26, 36, 68, ${L.a})`;
+      ctx.fill();
+      ctx.restore();
+    }
 
     // Transform into tilted local frame space centered at (0, 0)
     if (typeof ctx.transform === 'function') {
@@ -3024,8 +3041,9 @@
     text = "It's everything",
     rows = 5,
     cols = 4,
-    rowSpacing = 126,
-    cylinderR = 960,
+    rowSpacing = 158,
+    heroClearanceY = 22,
+    cylinderR = 980,
     gapPx = null,
     speed = 0.48,
     font = '500 84px "Plus Jakarta Sans", "Noto Sans SC", sans-serif',
@@ -3043,30 +3061,31 @@
 
     // Auto-compute non-overlapping angular stride from measured text width
     const textW = Math.max(120, _measureWidth(ctx, text, 84));
-    const padPx = gapPx != null ? gapPx : Math.max(84, textW * 0.18);
-    const stepRad = Math.max(0.42, (textW + padPx) / Math.max(300, cylinderR));
-    const centerGuard = stepRad * 0.88;
+    const padPx = gapPx != null ? gapPx : Math.max(96, textW * 0.22);
+    const stepRad = Math.max(0.46, (textW + padPx) / Math.max(300, cylinderR));
+    const centerGuard = stepRad * 0.94;
 
     for (let r = 0; r < rows; r++) {
       const dr = r - midRow;
-      const y = cy + dr * rowSpacing;
+      // Extra breathing corridor above & below the locked center hero row
+      const y = cy + dr * rowSpacing + (dr === 0 ? 0 : Math.sign(dr) * heroClearanceY);
       const dir = r % 2 === 0 ? 1 : -1;
       const rawPhase = (t * speed * dir + r * 0.42);
       const wrapped = ((rawPhase % stepRad) + stepRad) % stepRad;
 
       for (let c = -cols; c <= cols; c++) {
         const theta = c * stepRad + wrapped - stepRad * 0.5;
-        if (Math.abs(theta) > 1.42) continue;
+        if (Math.abs(theta) > 1.40) continue;
         // Keep a clean breathing corridor around the locked center hero headline
         if (r === midRow && Math.abs(theta) < centerGuard) continue;
 
         const cosT = Math.cos(theta);
         const sinT = Math.sin(theta);
         const px = cx + sinT * cylinderR;
-        const curveY = y + dr * (1 - cosT) * 34;
-        const scaleX = Math.max(0.18, cosT);
+        const curveY = y + dr * (1 - cosT) * 28;
+        const scaleX = Math.max(0.20, cosT);
         const scaleY = lerp(0.86, 1.0, cosT);
-        const edgeFade = smooth(0.18, 0.86, cosT) * (r === midRow ? 0.58 : 0.80);
+        const edgeFade = smooth(0.22, 0.88, cosT) * (r === midRow ? 0.56 : 0.76);
 
         ctx.save();
         ctx.translate(px, curveY);

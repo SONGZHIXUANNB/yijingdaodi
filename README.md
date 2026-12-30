@@ -39,6 +39,7 @@
 6. **四关防返工工作流 + 纯净/克制拟音混音 + 7 维连续性验收 + Studio**
    - `cinema_foley.py` 支持 `--bgm-mode pure|accent`（`sfx_gain ≤ 0.20` 保护原曲）与可选 `--voiceover` 自动闪避；
    - `cine_audit.py` 提供 `probe`、`verify`（7 维硬底线、12/45/43 黄金呼吸运动配比与 `--music-grid` 视觉预判瞬态校验）及 `ref` 参考片拆解；
+   - `vision_inspect.py` 内置本地图片与 MP4 抽帧像素级视觉质检脚本（基于 `google-genai` + `GEMINI_API_KEY`，避免本地图不可见时盲猜画面）；
    - `cineflow_studio.py` 提供本地 60fps 可视化工作台；内置长片定点拼图与局部短片段防上下文撑爆核验规范。
 
 ## 环境依赖
