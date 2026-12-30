@@ -617,6 +617,49 @@
     return best;
   }
 
+  // v5.6 Perceptual Visual-Anticipation Transient Snapper:
+  // Snaps to real musical transients (`hits` or `heavy_hits_sec`) and offsets visual launch
+  // earlier by `leadSec` (typically 0.06..0.12s = 2-4 frames @ 30fps) so kinetic peak hits dead-on audio impulse.
+  function beatAnticipate(t, musicOrHits, {
+    leadSec = 0.08,
+    maxDelta = 0.22,
+    useAllTransients = true,
+    minStrength = 0.35,
+  } = {}) {
+    let pool = [];
+    if (Array.isArray(musicOrHits)) {
+      pool = musicOrHits.map(v => (typeof v === 'number' ? v : (v && typeof v.sec === 'number' ? v.sec : NaN))).filter(Number.isFinite);
+    } else if (musicOrHits) {
+      if (useAllTransients && Array.isArray(musicOrHits.hits) && musicOrHits.hits.length) {
+        pool = musicOrHits.hits
+          .filter(h => (typeof h === 'number') || ((h.strength ?? h.v ?? 1) >= minStrength))
+          .map(h => (typeof h === 'number' ? h : (h.sec ?? h.t)))
+          .filter(Number.isFinite);
+      }
+      if (!pool.length && Array.isArray(musicOrHits.heavy_hits_sec)) {
+        pool = musicOrHits.heavy_hits_sec.filter(Number.isFinite);
+      }
+    }
+    let hitSec = t, bestDist = maxDelta + 1e-6, matched = false;
+    for (let i = 0; i < pool.length; i++) {
+      const d = Math.abs(pool[i] - t);
+      if (d <= maxDelta && d < bestDist) {
+        bestDist = d;
+        hitSec = pool[i];
+        matched = true;
+      }
+    }
+    const lead = Math.max(0, Number(leadSec) || 0);
+    const launchSec = Math.max(0, hitSec - lead);
+    return {
+      launchSec: round3(launchSec),
+      hitSec: round3(hitSec),
+      leadSec: round3(lead),
+      deltaMs: matched ? Math.round((t - hitSec) * 1000) : 0,
+      matched,
+    };
+  }
+
   // ── v3.5 Spatial Carry, Living Atmosphere & Live-Action Continuity Primitives ──────────────
   // Continuous gentle camera/environment breathing (text stays locked; world never freezes dead)
   function livingDrift(t, { ampX = 8, ampY = 5, ampZoom = 0.012, ampRot = 0.0022, speed = 0.42, weight = 1, seed = 0 } = {}) {
@@ -1103,7 +1146,7 @@
   }
 
   const CF = {
-    version: '4.0.0',
+    version: '5.6.0',
     clamp, lerp, invLerp, smoothstep, smootherstep, prng,
     curve, cubicBezier, measureT80,
     spring, springVel, springPerceptual, oscillate, chase,
@@ -1113,7 +1156,7 @@
     camera, impact, cameraAt, cameraSpline, cameraSplineAt, cameraArc, cameraArcAt, velocityDefocus,
     fitBounds, worldTour, viewportBounds, isVisible, trackAnchorAt,
     blenderSeq, preloadBlenderSeqs, rhythmGrid,
-    musicEnergyAt, musicPulseAt, musicSectionAt, snapToHit,
+    musicEnergyAt, musicPulseAt, musicSectionAt, snapToHit, beatAnticipate,
     livingDrift, typographicPortal, wipeMask, timelineTrack, kineticCounter,
     clipSpeedRamp, whipBridge,
     depthMatrix, projectPoint, unprojectPoint, projectRect,

@@ -1,6 +1,6 @@
 {
-  "version": "2.0.0",
-  "about": "CineFlow v2.0 curated commercial-safe design palettes with WCAG-verified contrast and SIL OFL 1.1 typography.",
+  "version": "5.6.0",
+  "about": "CineFlow v5.6 curated commercial-safe design palettes with WCAG-verified contrast and SIL OFL 1.1 typography.",
   "fonts": {
     "DM Serif Display":  { "file": "DMSerifDisplay-Regular.ttf", "weight": "400",     "fallback": "Georgia, serif" },
     "Playfair Display":  { "file": "PlayfairDisplay-VF.ttf",     "weight": "400 800", "fallback": "Georgia, serif" },
@@ -97,6 +97,24 @@
         "display": { "face": "Space Grotesk",     "weight": 600, "tracking": -0.025 },
         "body":    { "face": "Plus Jakarta Sans", "weight": 500, "tracking": -0.01 },
         "mono":    { "face": "JetBrains Mono",    "weight": 500, "tracking": 0.01 }
+      }
+    },
+    "aurora-launch": {
+      "mood": "Opt-in software/AI product launch skin: soft diffused cool-warm studio light paired with obsidian flagship dark mode and electric blue-violet-coral aurora accents (strictly isolated from Route A1 industrial 3-tone palettes)",
+      "color": {
+        "ground":  "#f1f2fa",
+        "deep":    "#121212",
+        "surface": "#ffffff",
+        "hairline":"#dce1f0",
+        "mute":    "#646a7a",
+        "ink":     "#14161c",
+        "accent":  "#4e86f7",
+        "accent2": "#d96570"
+      },
+      "type": {
+        "display": { "face": "Plus Jakarta Sans", "weight": 600, "tracking": -0.025 },
+        "body":    { "face": "Plus Jakarta Sans", "weight": 450, "tracking": -0.01 },
+        "mono":    { "face": "JetBrains Mono",    "weight": 500, "tracking": 0.015 }
       }
     }
   }

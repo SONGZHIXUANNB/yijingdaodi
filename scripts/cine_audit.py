@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-cine_audit.py — CineFlow v4.0 Pre-Render Probe, Reference Video Analyzer & 7-Leg Acceptance Oracle.
+cine_audit.py — CineFlow v5.6 Pre-Render Probe, Reference Video Analyzer & 7-Leg Acceptance Oracle.
 
 Usage:
   python cine_audit.py probe comp.html
@@ -208,6 +208,10 @@ def analyze_video_energy(mp4_path, fps_sample=12):
     diffs = np.array([np.abs(arrs[i + 1] - arrs[i]).mean() for i in range(len(arrs) - 1)], dtype=np.float32)
     dur = len(arrs) / fps_sample
     still_ratio = float((diffs < 0.5).mean()) if len(diffs) else 0.0
+    # v5.6 Golden Breathing Cadence Ratio (burst / glide / steady reading bands)
+    steady_ratio = float((diffs < 1.2).mean()) if len(diffs) else 0.0
+    glide_ratio = float(((diffs >= 1.2) & (diffs < 6.5)).mean()) if len(diffs) else 0.0
+    burst_ratio = float((diffs >= 6.5).mean()) if len(diffs) else 0.0
 
     # Longest quiet stretch (< 0.8 mean abs diff)
     best_q, cur_q = 0, 0
@@ -242,6 +246,7 @@ def analyze_video_energy(mp4_path, fps_sample=12):
             last_c = i
     return {
         "dur": round(dur, 2), "still_ratio": round(still_ratio, 3),
+        "steady_ratio": round(steady_ratio, 3), "glide_ratio": round(glide_ratio, 3), "burst_ratio": round(burst_ratio, 3),
         "longest_quiet": longest_quiet, "bursts": bursts,
         "variation": round(variation, 2), "detected_cuts": cuts,
     }
@@ -288,7 +293,7 @@ def leg(name, state, detail):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="CineFlow v4.0 Probe, Reference Analyzer & 7-Leg Hard-Safety Acceptance Oracle")
+    ap = argparse.ArgumentParser(description="CineFlow v5.6 Probe, Reference Analyzer & 7-Leg Hard-Safety Acceptance Oracle")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("probe")
     p.add_argument("comp")
@@ -310,8 +315,9 @@ def main():
         ev = analyze_video_energy(args.video)
         au = analyze_audio(args.video)
         rep = {"video": os.path.abspath(args.video), "motion": ev, "audio": au}
-        print(f"\n=== CineFlow v4.0 Reference Film Analysis: {os.path.basename(args.video)} ===")
+        print(f"\n=== CineFlow v5.6 Reference Film Analysis: {os.path.basename(args.video)} ===")
         print(f"  dur={ev['dur']}s | still={ev['still_ratio']*100:.1f}% | longest_quiet={ev['longest_quiet']}s | variation={ev['variation']}")
+        print(f"  cadence_bands: burst={ev['burst_ratio']*100:.1f}% / glide={ev['glide_ratio']*100:.1f}% / steady={ev['steady_ratio']*100:.1f}% (golden ref ~12/45/43)")
         print(f"  detected_cuts ({len(ev['detected_cuts'])}): {ev['detected_cuts'][:16]}")
         print(f"  bursts: {ev['bursts']}")
         if au:
@@ -349,7 +355,7 @@ def main():
     rjson_path = os.path.splitext(args.video)[0] + ".render.json"
     rinfo = json.loads(pathlib.Path(rjson_path).read_text(encoding="utf-8")) if os.path.exists(rjson_path) else None
 
-    print(f"\n=== CineFlow v4.0 7-Leg Hard-Safety & Continuity Audit: {os.path.basename(args.video)} ===")
+    print(f"\n=== CineFlow v5.6 7-Leg Hard-Safety & Continuity Audit: {os.path.basename(args.video)} ===")
     oks = []
     # 1. Runtime integrity (0 JS errors, 0 failed seeks)
     err_cnt = len(res["errors"]) + len(res["failed"])
@@ -380,10 +386,20 @@ def main():
     sync_note = ""
     if args.music_grid and ts and os.path.exists(args.music_grid):
         mg = json.loads(pathlib.Path(args.music_grid).read_text(encoding="utf-8-sig"))
-        hits = [float(x) for x in (mg.get("heavy_hits_sec") or [])]
-        if hits:
-            aligned = sum(1 for st in ts if min(abs(st - h) for h in hits) <= 0.18)
-            sync_note = f" | bgm_hit_sync={aligned}/{len(ts)}"
+        heavy = [float(x) for x in (mg.get("heavy_hits_sec") or [])]
+        raw_hits = mg.get("hits") or []
+        all_trans = [
+            float(h if isinstance(h, (int, float)) else (h.get("sec", h.get("t", 0.0))))
+            for h in raw_hits
+        ] if raw_hits else heavy
+        if heavy:
+            aligned_heavy = sum(1 for st in ts if min(abs(st - h) for h in heavy) <= 0.18)
+            # Perceptual visual-anticipation transient window: visual launch [-160ms .. +90ms] around audio transient
+            aligned_trans = sum(
+                1 for st in ts
+                if any(-0.16 <= (st - h) <= 0.09 for h in all_trans)
+            )
+            sync_note = f" | heavy_sync={aligned_heavy}/{len(ts)} transient_anticipation={aligned_trans}/{len(ts)}"
 
     if ts and len(ts) >= 2:
         lens = np.diff([t for t in ts if t < ev["dur"]] + [ev["dur"]])
@@ -392,9 +408,15 @@ def main():
     else:
         oks.append(leg("cadence", "WARN", "no --shots or __cineMeta.shots provided"))
 
-    # 5. Motion health (anti-frozen-PPT check: penalize frozen slideshow >65% dead-still)
+    # 5. Motion health (anti-frozen-PPT >65%, anti-whiplash burst >38%, golden ~12/45/43 cadence)
     ppt_dead = ev["still_ratio"] > 0.65
-    oks.append(leg("motion", "WARN" if ppt_dead else "PASS", f"still={ev['still_ratio']*100:.1f}% (PPT risk >65%) | variation={ev['variation']:.2f} | longest_quiet={ev['longest_quiet']}s"))
+    whiplash = ev["burst_ratio"] > 0.38
+    m_state = "WARN" if (ppt_dead or whiplash) else "PASS"
+    m_flag = " [PPT risk >65%]" if ppt_dead else (" [whiplash burst >38%]" if whiplash else "")
+    oks.append(leg(
+        "motion", m_state,
+        f"still={ev['still_ratio']*100:.1f}% | bands(burst/glide/steady)={ev['burst_ratio']*100:.0f}/{ev['glide_ratio']*100:.0f}/{ev['steady_ratio']*100:.0f}% | var={ev['variation']:.2f} | quiet_max={ev['longest_quiet']}s{m_flag}",
+    ))
 
     # 6. Audio safety (continuous BGM allowed; no forced silence-hole penalty)
     if au:

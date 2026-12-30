@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Unit verification for CineFlow Engine v4.0 (engine/cineflow.js + engine/cineflow-layouts.js).
+ * Unit verification for CineFlow Engine v5.6 (cineflow.js + cineflow-layouts.js + cineflow-vectors.js + cineflow-director.js).
  */
 const CF = require('../engine/cineflow.js');
 const CFLayouts = require('../engine/cineflow-layouts.js');
@@ -338,4 +338,125 @@ check('CFDirector v5.5 exposes Shield3D, BarrierTear, TunnelFrames, OpticalCorri
   );
 }
 
-if (!process.exitCode) console.log('\nALL CINEFLOW v5.5 3D-SPATIAL DIRECTOR, VECTOR-MORPH & INFINITE-CANVAS TESTS PASSED');
+// 19. v5.6 Visual-Anticipation Transient Snapper (CF.beatAnticipate)
+{
+  const mockTransGrid = {
+    heavy_hits_sec: [12.99, 14.59],
+    hits: [
+      { sec: 12.40, strength: 0.62 },
+      { sec: 14.59, strength: 0.95 },
+      { sec: 20.80, strength: 0.45 },
+      { sec: 31.67, strength: 0.20 }, // below minStrength 0.35
+    ],
+  };
+  const ba1 = CF.beatAnticipate(12.34, mockTransGrid, { leadSec: 0.08, maxDelta: 0.20 });
+  const ba2 = CF.beatAnticipate(14.50, mockTransGrid, { leadSec: 0.10, maxDelta: 0.20 });
+  const baSkipWeak = CF.beatAnticipate(31.65, mockTransGrid, { leadSec: 0.08, maxDelta: 0.20, minStrength: 0.35 });
+  check('CF.beatAnticipate snaps to real transient & offsets launch earlier by leadSec',
+    ba1.matched && Math.abs(ba1.hitSec - 12.40) < 1e-3 && Math.abs(ba1.launchSec - 12.32) < 1e-3 &&
+    ba2.matched && Math.abs(ba2.launchSec - 14.49) < 1e-3 && !baSkipWeak.matched,
+    `launch1=${ba1.launchSec}s launch2=${ba2.launchSec}s`
+  );
+}
+
+// 20. v5.6 Elegant Portals, Semantic Kinetic Text & Pure-Math 3D UI Stage (CFDirector v5.6)
+{
+  let textDrawCount = 0;
+  let strokeCount = 0;
+  let fillCount = 0;
+  const mockGrad = () => ({ addColorStop() {} });
+  const mockCtx = {
+    globalAlpha: 1, fillStyle: '', strokeStyle: '', lineWidth: 1, lineJoin: '',
+    font: '', textAlign: 'left', textBaseline: 'middle', lineDashOffset: 0,
+    save() {}, restore() {}, beginPath() {}, closePath() {}, clip() {},
+    moveTo() {}, lineTo() {}, quadraticCurveTo() {}, bezierCurveTo() {},
+    arc() {}, rect() {}, fillRect() {},
+    fill() { fillCount++; },
+    stroke() { strokeCount++; },
+    fillText() { textDrawCount++; },
+    measureText(s) { return { width: String(s || '').length * 24 }; },
+    setLineDash() {},
+    rotate() {}, scale() {}, translate() {}, transform() {},
+    createLinearGradient: mockGrad,
+    createRadialGradient: mockGrad,
+  };
+
+  check('CFDirector v5.6 exports all new portal, semantic text & Stage3D APIs',
+    CFDirector.version === '5.6' &&
+    ['drawPageCurl', 'drawMotifPortal', 'drawTextToRing'].every(fn => typeof CFDirector.Effects[fn] === 'function') &&
+    ['drawChromaticText', 'drawStreamReveal', 'drawKineticPhrase'].every(fn => typeof CFDirector.Text[fn] === 'function') &&
+    ['drawAuroraBorder', 'obliqueUITour', 'phoneTabletopHandoff', 'drawUIFrame3D', 'drawCylinderTextWall', 'drawOrbitalIcons']
+      .every(fn => typeof CFDirector.Stage3D[fn] === 'function')
+  );
+
+  // PageCurl progression & completion
+  const pc0 = CFDirector.Effects.drawPageCurl(mockCtx, 1920, 1080, 0.10);
+  const pcM = CFDirector.Effects.drawPageCurl(mockCtx, 1920, 1080, 0.55);
+  const pc1 = CFDirector.Effects.drawPageCurl(mockCtx, 1920, 1080, 0.99);
+  check('drawPageCurl sweeps foldX right-to-left and marks peeled at end',
+    pc0.foldX > pcM.foldX && pcM.foldX > pc1.foldX && !pc0.peeled && pc1.peeled,
+    `foldX=[${Math.round(pc0.foldX)}, ${Math.round(pcM.foldX)}, ${Math.round(pc1.foldX)}]`
+  );
+
+  // MotifPortal dive & outline_shrink
+  const mpStart = CFDirector.Effects.drawMotifPortal(mockCtx, 960, 540, 0.10, { shape: 'star4', mode: 'dive' });
+  const mpCover = CFDirector.Effects.drawMotifPortal(mockCtx, 960, 540, 0.95, { shape: 'star4', mode: 'dive' });
+  const mpShrink = CFDirector.Effects.drawMotifPortal(mockCtx, 960, 540, 0.50, { shape: 'star4', mode: 'outline_shrink' });
+  check('drawMotifPortal dive covers viewport exponentially & outline_shrink contracts smoothly',
+    !mpStart.covered && mpCover.covered && mpShrink.radius > 20 && mpShrink.alpha > 0.5
+  );
+
+  // TextToRing 3-phase continuity
+  const tr1 = CFDirector.Effects.drawTextToRing(mockCtx, 960, 540, 0.20, { inText: 'With access to', heroText: 'Ultra 1.0' });
+  const tr2 = CFDirector.Effects.drawTextToRing(mockCtx, 960, 540, 0.55, { inText: 'With access to', heroText: 'Ultra 1.0' });
+  const tr3 = CFDirector.Effects.drawTextToRing(mockCtx, 960, 540, 0.90, { inText: 'With access to', heroText: 'Ultra 1.0' });
+  check('drawTextToRing transitions bend -> halo -> flythrough with expanding ring',
+    tr1.phase === 'bend' && tr2.phase === 'halo' && tr2.heroAlpha > 0.9 && tr3.phase === 'flythrough' && tr3.ringScale > 1.5,
+    `ringScale3=${tr3.ringScale.toFixed(2)}`
+  );
+
+  // Velocity-coupled chromatic echo text (0 echo at rest, strong echo at speed)
+  const chStill = CFDirector.Text.drawChromaticText(mockCtx, 'Crisp', 960, 540, 0, 20);
+  const chFast = CFDirector.Text.drawChromaticText(mockCtx, 'Fast', 960, 540, 1200, 0);
+  check('drawChromaticText stays 0-echo when still and activates proportionally at speed',
+    chStill.intensity === 0 && chFast.intensity > 0.5, `fastInt=${chFast.intensity.toFixed(2)}`
+  );
+
+  // StreamReveal & all 5 KineticPhrase modes
+  const sr = CFDirector.Text.drawStreamReveal(mockCtx, ['Line one streaming', 'Line two follows'], 200, 300, 0.65);
+  const kpWave = CFDirector.Text.drawKineticPhrase(mockCtx, { mode: 'wave', text: 'experimenting', u: 0.35 });
+  const kpSel = CFDirector.Text.drawKineticPhrase(mockCtx, { mode: 'selectBox', prefix: 'Write ', highlight: 'emails', u: 0.68 });
+  const kpPuzA = CFDirector.Text.drawKineticPhrase(mockCtx, { mode: 'puzzleSwap', fromText: 'Write emails', toText: 'Solve problems', u: 0.20 });
+  const kpPuzB = CFDirector.Text.drawKineticPhrase(mockCtx, { mode: 'puzzleSwap', fromText: 'Write emails', toText: 'Solve problems', u: 0.72 });
+  const kpElas = CFDirector.Text.drawKineticPhrase(mockCtx, { mode: 'elasticStretch', text: 'And more', stretchChar: 'o', maxCopies: 12, u: 0.70 });
+  const kpCode = CFDirector.Text.drawKineticPhrase(mockCtx, { mode: 'codeCompile', text: 'coding', u: 0.75 });
+  check('drawStreamReveal & all 5 drawKineticPhrase modes execute cleanly',
+    sr.linesCount === 2 && kpWave.totalW > 0 && kpSel.selected &&
+    !kpPuzA.swapped && kpPuzB.swapped && kpElas.copies >= 4 && kpElas.shiftX < 0 && kpCode.shown.startsWith('coding'),
+    `copies=${kpElas.copies} shown="${kpCode.shown}"`
+  );
+
+  // Stage3D: obliqueUITour, phoneTabletopHandoff, drawUIFrame3D, drawCylinderTextWall, drawOrbitalIcons
+  const tour0 = CFDirector.Stage3D.obliqueUITour(0.2, { tStart: 0, tEnd: 4.0 });
+  const tourEnd = CFDirector.Stage3D.obliqueUITour(4.0, { tStart: 0, tEnd: 4.0 });
+  const handoff = CFDirector.Stage3D.phoneTabletopHandoff(1.1, { tStart: 0, tEnd: 1.6 });
+  const webBox = CFDirector.Stage3D.drawUIFrame3D(mockCtx, {
+    kind: 'web', yaw: tour0.yaw, pitch: tour0.pitch, dark: true, t: 1.2,
+    cards: ['Reasoning', 'Coding', 'Imaging', 'Storytelling'], focusCardIdx: 1
+  });
+  const phoneBox = CFDirector.Stage3D.drawUIFrame3D(mockCtx, {
+    kind: 'phone', yaw: handoff.phoneYaw, pitch: handoff.phonePitch, dark: false, t: 1.2
+  });
+  CFDirector.Stage3D.drawCylinderTextWall(mockCtx, 960, 540, 1.5, { text: "It's everything" });
+  const orb = CFDirector.Stage3D.drawOrbitalIcons(mockCtx, 960, 540, 1.2, [
+    { label: 'M', color: '#ea4335' }, { label: 'D', color: '#34a853' }, { label: 'C', color: '#4285f4' }, { label: 'Y', color: '#ff0000' }
+  ]);
+  check('Stage3D obliqueUITour straightens to 0deg Hero, phoneTabletopHandoff lifts horizon text, UIFrame3D/CylinderWall/OrbitalIcons render cleanly',
+    Math.abs(tour0.yaw) > 0.2 && Math.abs(tourEnd.yaw) < 1e-4 && Math.abs(tourEnd.pitch) < 1e-4 &&
+    handoff.phonePitch > 1.0 && handoff.horizonTextAlpha > 0.8 &&
+    webBox && phoneBox && orb.length === 4 && orb[0].pr.z <= orb[3].pr.z && textDrawCount > 30 && strokeCount > 10 && fillCount > 10,
+    `orbZ=[${Math.round(orb[0].pr.z)}..${Math.round(orb[3].pr.z)}] draws=${textDrawCount}`
+  );
+}
+
+if (!process.exitCode) console.log('\nALL CINEFLOW v5.6 3D-SPATIAL DIRECTOR, LAUNCH UI STAGE, VECTOR-MORPH & INFINITE-CANVAS TESTS PASSED');

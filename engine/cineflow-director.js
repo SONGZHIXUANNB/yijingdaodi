@@ -1,10 +1,13 @@
 /**
- * CineFlow Director Engine v5.5 (engine/cineflow-director.js)
+ * CineFlow Director Engine v5.6 (engine/cineflow-director.js)
  *
  * Topic-agnostic, 2D-to-3D ready Unified World Camera, True Pinhole 2.5D Multi-Plane Parallax,
  * Pure-Math 3D Perspective Primitives (Globe3D, Armored Shield3D, Sculptural BarrierTear,
- * Z-Tunnel Fly-Through, 3D Plane Flip, Foreground Occlusion Wipe, 180/360 Barrel Roll),
- * and Interactive World-Space Text-Motion Coupling Engine.
+ * Z-Tunnel Fly-Through, 3D Plane Flip, 3D Cylindrical Page Curl, Brand Motif Portals,
+ * Text-to-Ring Angular Handoff, Foreground Occlusion Wipe, 180/360 Barrel Roll),
+ * Interactive & Semantic Kinetic Typography (Velocity-Coupled Chromatic Echo, Iridescent Stream
+ * Reveal, Wave/SelectBox/PuzzleSwap/ElasticStretch/CodeCompile), and Zero-Blur Pure-Math 3D UI
+ * Stage (Aurora Hairline Border, Oblique 3-Beat UI Tour, Cylinder Text Wall, 3D Orbital Icons).
  *
  * Zero external dependencies, 100% deterministic f(t), CPU-fast 30fps, zero plastic WebGL shading,
  * 1:1 3D camera/coordinate bridge (`cam.to3D()`) for future RTX GPU Blender Cycles / Three.js upgrade.
@@ -1971,8 +1974,1191 @@
     ctx.restore();
   }
 
+  // =========================================================================
+  // v5.6 ELEGANT PORTALS, SEMANTIC KINETIC TEXT & PURE-MATH 3D UI LAUNCH STAGE
+  // =========================================================================
+  function _measureWidth(ctx, str, fallbackPx = 32) {
+    if (ctx && typeof ctx.measureText === 'function') {
+      const m = ctx.measureText(str);
+      if (m && typeof m.width === 'number') return m.width;
+    }
+    return String(str || '').length * fallbackPx * 0.56;
+  }
+
+  function _roundedRectPath(ctx, x, y, w, h, r) {
+    const rr = Math.max(0, Math.min(r || 0, Math.min(w, h) * 0.5));
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.lineTo(x + w - rr, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+    ctx.lineTo(x + w, y + h - rr);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+    ctx.lineTo(x + rr, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+    ctx.lineTo(x, y + rr);
+    ctx.quadraticCurveTo(x, y, x + rr, y);
+    ctx.closePath();
+  }
+
+  function _traceMotifPath(ctx, shape, cx, cy, r, pinch = 0.24) {
+    ctx.beginPath();
+    if (shape === 'circle') {
+      ctx.arc(cx, cy, Math.max(0.5, r), 0, Math.PI * 2);
+      ctx.closePath();
+      return;
+    }
+    if (shape === 'diamond') {
+      ctx.moveTo(cx, cy - r);
+      ctx.lineTo(cx + r * 0.86, cy);
+      ctx.lineTo(cx, cy + r);
+      ctx.lineTo(cx - r * 0.86, cy);
+      ctx.closePath();
+      return;
+    }
+    if (shape === 'hex') {
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2 - Math.PI * 0.5;
+        const px = cx + Math.cos(a) * r, py = cy + Math.sin(a) * r;
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      return;
+    }
+    // Default: crisp curved 4-point optical star ('star4')
+    const p = r * clamp(pinch, 0.08, 0.45);
+    ctx.moveTo(cx, cy - r);
+    ctx.quadraticCurveTo(cx + p, cy - p, cx + r, cy);
+    ctx.quadraticCurveTo(cx + p, cy + p, cx, cy + r);
+    ctx.quadraticCurveTo(cx - p, cy + p, cx - r, cy);
+    ctx.quadraticCurveTo(cx - p, cy - p, cx, cy - r);
+    ctx.closePath();
+  }
+
+  function _makeMultiStopGradient(ctx, x0, y0, x1, y1, colors) {
+    const g = ctx.createLinearGradient(x0, y0, x1, y1);
+    const list = (Array.isArray(colors) && colors.length) ? colors : ['#4e86f7', '#9b72cb', '#d96570'];
+    if (list.length === 1) {
+      g.addColorStop(0, list[0]);
+      g.addColorStop(1, list[0]);
+    } else {
+      for (let i = 0; i < list.length; i++) {
+        g.addColorStop(i / (list.length - 1), list[i]);
+      }
+    }
+    return g;
+  }
+
+  function _hexToRgb(hex) {
+    const s = String(hex || '#121212').replace('#', '');
+    if (s.length !== 6) return [18, 18, 18];
+    return [parseInt(s.slice(0, 2), 16), parseInt(s.slice(2, 4), 16), parseInt(s.slice(4, 6), 16)];
+  }
+
+  function _lerpColorHex(hexA, hexB, u) {
+    const a = _hexToRgb(hexA), b = _hexToRgb(hexB);
+    const k = clamp(u, 0, 1);
+    const r = Math.round(lerp(a[0], b[0], k));
+    const g = Math.round(lerp(a[1], b[1], k));
+    const bl = Math.round(lerp(a[2], b[2], k));
+    return `rgb(${r},${g},${bl})`;
+  }
+
+  /**
+   * 3D Cylindrical Page Curl Polarity Flip (CFDirector.Effects.drawPageCurl).
+   * Peels the front page cleanly across an oblique fold line with realistic cylindrical specular
+   * highlight, soft cast shadow onto the revealed dark/light layer underneath, and zero hard cut.
+   */
+  function drawPageCurl(ctx, W, H, u, {
+    bgFront = '#f3f1ec',
+    bgBack = '#121212',
+    backSideColors = ['#cfd4df', '#fbfcff', '#c4cad8', '#7d8394'],
+    tiltRad = -0.15,
+    curlWidth = 220,
+    drawFront = null,
+    drawBack = null,
+    alpha = 1
+  } = {}) {
+    const p = clamp(u, 0, 1);
+    if (alpha <= 0.002) return { foldX: W, peeled: false };
+
+    // Subtle lift anticipation (0..0.20) -> accelerated cylindrical curl sweep (0.20..1.0)
+    const sweepU = p < 0.20
+      ? lerp(0, 0.08, easeInOutCubic(p / 0.20))
+      : lerp(0.08, 1.0, Math.pow(clamp((p - 0.20) / 0.80, 0, 1), 1.95));
+
+    const foldX = lerp(W * 1.08, -W * 0.22, sweepU);
+    const rollW = curlWidth * (0.45 + 0.75 * Math.sin(clamp(sweepU, 0, 1) * Math.PI));
+    const diag = Math.hypot(W, H) * 1.4;
+    const tx = Math.sin(tiltRad), ty = Math.cos(tiltRad);
+    const nx = Math.cos(tiltRad), ny = -Math.sin(tiltRad);
+
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+
+    // 1. Revealed underlying world (full frame behind the curling front sheet)
+    if (bgBack) {
+      ctx.fillStyle = bgBack;
+      ctx.fillRect(0, 0, W, H);
+    }
+    if (typeof drawBack === 'function') {
+      ctx.save();
+      drawBack(ctx, sweepU);
+      ctx.restore();
+    }
+
+    // 2. Remaining front sheet clipped strictly to the LEFT side of the oblique fold line
+    if (sweepU < 0.995) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(foldX - tx * diag, H * 0.5 - ty * diag);
+      ctx.lineTo(foldX + tx * diag, H * 0.5 + ty * diag);
+      ctx.lineTo(foldX + tx * diag - nx * diag * 1.6, H * 0.5 + ty * diag - ny * diag * 1.6);
+      ctx.lineTo(foldX - tx * diag - nx * diag * 1.6, H * 0.5 - ty * diag - ny * diag * 1.6);
+      ctx.closePath();
+      ctx.clip();
+
+      if (bgFront) {
+        ctx.fillStyle = bgFront;
+        ctx.fillRect(0, 0, W, H);
+      }
+      if (typeof drawFront === 'function') {
+        ctx.save();
+        // Slight counter-tilt as page begins lifting
+        const liftRot = tiltRad * 0.22 * smooth(0.0, 0.35, p);
+        if (Math.abs(liftRot) > 1e-4) {
+          ctx.translate(W * 0.5, H * 0.5);
+          ctx.rotate(liftRot);
+          ctx.translate(-W * 0.5, -H * 0.5);
+        }
+        drawFront(ctx, sweepU);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // 3. Soft directional drop-shadow cast by the curling paper cylinder onto the back layer
+    if (sweepU > 0.01 && sweepU < 0.99) {
+      ctx.save();
+      ctx.translate(foldX, H * 0.5);
+      ctx.rotate(-tiltRad);
+
+      const shadowW = rollW * 0.85;
+      const sg = ctx.createLinearGradient(0, 0, shadowW, 0);
+      sg.addColorStop(0, 'rgba(0, 0, 0, 0.52)');
+      sg.addColorStop(0.45, 'rgba(0, 0, 0, 0.18)');
+      sg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = sg;
+      ctx.fillRect(0, -diag, shadowW, diag * 2);
+
+      // 4. Cylindrical curled paper back-face with smooth studio specular highlight
+      const cg = ctx.createLinearGradient(-rollW, 0, 4, 0);
+      cg.addColorStop(0, backSideColors[3] || '#7d8394');
+      cg.addColorStop(0.28, backSideColors[0] || '#cfd4df');
+      cg.addColorStop(0.62, backSideColors[1] || '#fbfcff');
+      cg.addColorStop(0.88, backSideColors[2] || '#c4cad8');
+      cg.addColorStop(1, backSideColors[3] || '#7d8394');
+      ctx.fillStyle = cg;
+      ctx.fillRect(-rollW, -diag, rollW, diag * 2);
+
+      // Crisp specular crease lip at the fold tangent
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, -diag);
+      ctx.lineTo(0, diag);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    ctx.restore();
+    return { foldX, rollW, peeled: sweepU >= 0.96 };
+  }
+
+  /**
+   * Brand Motif Portal (CFDirector.Effects.drawMotifPortal).
+   * - mode='dive': Motif icon darkens/ink-shifts and expands exponentially to swallow full screen
+   *   for an effortless light <-> dark polarity portal dive (e.g., 4-point star dive).
+   * - mode='outline_shrink': Full-bleed luminous motif wireframe contracts gracefully to center
+   *   to focus viewer attention onto a hero headline.
+   */
+  function drawMotifPortal(ctx, cx, cy, u, {
+    shape = 'star4', // 'star4' | 'circle' | 'diamond' | 'hex'
+    mode = 'dive',   // 'dive' | 'outline_shrink'
+    pinch = 0.24,
+    baseRadius = 26,
+    maxRadius = 2600,
+    startColor = '#9b72cb',
+    portalColor = '#121212',
+    strokeColors = ['#4e86f7', '#9b72cb', '#d96570'],
+    lineWidth = 2.4,
+    alpha = 1
+  } = {}) {
+    const p = clamp(u, 0, 1);
+    if (alpha <= 0.002) return { radius: baseRadius, covered: false, alpha: 0 };
+
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+
+    if (mode === 'outline_shrink') {
+      const shrinkU = easeOutQuint(p);
+      const r = lerp(maxRadius, baseRadius, shrinkU);
+      const fade = smooth(0.0, 0.14, p) * (1 - smooth(0.68, 1.0, p));
+      if (fade > 0.004) {
+        ctx.globalAlpha *= fade;
+        const grad = _makeMultiStopGradient(ctx, cx - r, cy, cx + r, cy, strokeColors);
+        // Outer luminous bloom pass
+        _traceMotifPath(ctx, shape, cx, cy, r, pinch);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = lineWidth * 3.4;
+        ctx.globalAlpha *= 0.26;
+        ctx.stroke();
+
+        // Crisp hairline primary outline
+        ctx.globalAlpha = alpha * fade;
+        _traceMotifPath(ctx, shape, cx, cy, r, pinch);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = lineWidth;
+        ctx.stroke();
+      }
+      ctx.restore();
+      return { radius: r, covered: false, alpha: fade };
+    }
+
+    // mode === 'dive': icon darkens into portalColor then zooms exponentially across viewport
+    const inkMix = smooth(0.0, 0.36, p);
+    const zoomU = easeInCubic(invLerp(0.12, 0.92, p));
+    const r = baseRadius * Math.pow(Math.max(2, maxRadius / Math.max(1, baseRadius)), zoomU);
+    const fillCol = _lerpColorHex(startColor, portalColor, inkMix);
+
+    _traceMotifPath(ctx, shape, cx, cy, r, pinch);
+    ctx.fillStyle = fillCol;
+    ctx.fill();
+
+    // Soft rim glow right before full screen coverage
+    if (p > 0.05 && p < 0.78) {
+      ctx.strokeStyle = _makeMultiStopGradient(ctx, cx - r, cy, cx + r, cy, strokeColors);
+      ctx.lineWidth = Math.max(1.2, Math.min(8, r * 0.04));
+      ctx.globalAlpha *= (1 - smooth(0.55, 0.78, p)) * 0.65;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+    return { radius: r, covered: r >= maxRadius * 0.68, alpha };
+  }
+
+  /**
+   * Text-to-Ring Angular Momentum Handoff (CFDirector.Effects.drawTextToRing).
+   * Phase 1 (0..0.34): Horizontal `inText` bends onto a circular orbital path and compresses into
+   *                    a glowing dual-tone arc.
+   * Phase 2 (0.30..0.76): Angular momentum whips `heroText` from -90deg -> 0deg with radial
+   *                       chromatic echo while the luminous halo ring spins closed.
+   * Phase 3 (0.72..1.00): Ring expands exponentially past camera edges as `heroText` exits.
+   */
+  function drawTextToRing(ctx, cx, cy, u, {
+    inText = 'With access to',
+    heroText = 'Ultra 1.0',
+    radius = 290,
+    inFont = '500 54px "Plus Jakarta Sans", "Noto Sans SC", sans-serif',
+    heroFont = '600 96px "Plus Jakarta Sans", "Noto Sans SC", sans-serif',
+    inkColor = '#f4f5f8',
+    colors = ['#4e86f7', '#9b72cb', '#d96570'],
+    alpha = 1
+  } = {}) {
+    const p = clamp(u, 0, 1);
+    if (alpha <= 0.002) return { phase: 'idle', ringScale: 1, heroAlpha: 0 };
+
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+
+    // Phase 1: `inText` bends onto circular arc & compresses into a luminous laser filament
+    if (p < 0.42 && inText) {
+      const bendU = easeInOutCubic(invLerp(0.0, 0.34, p));
+      const squashU = smooth(0.18, 0.38, p);
+      const fadeOut = 1 - smooth(0.32, 0.42, p);
+      const chars = Array.from(inText);
+
+      ctx.save();
+      ctx.font = inFont;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const widths = chars.map(ch => _measureWidth(ctx, ch, 54));
+      const totalW = widths.reduce((a, b) => a + b, 0);
+      const startAngle = -Math.PI * 0.5 - bendU * Math.PI * 0.85;
+      const arcSpan = (totalW / Math.max(80, radius)) * lerp(1.0, 0.72, squashU);
+
+      let accum = 0;
+      for (let i = 0; i < chars.length; i++) {
+        const mid = accum + widths[i] * 0.5;
+        const frac = totalW > 0 ? mid / totalW : 0.5;
+        accum += widths[i];
+
+        // Flat horizontal position vs curved orbital position
+        const flatX = cx - totalW * 0.5 + mid;
+        const flatY = cy;
+        const theta = startAngle + (frac - 0.5) * arcSpan;
+        const arcX = cx + Math.cos(theta) * radius;
+        const arcY = cy + Math.sin(theta) * radius;
+
+        const px = lerp(flatX, arcX, bendU);
+        const py = lerp(flatY, arcY, bendU);
+        const rot = lerp(0, theta + Math.PI * 0.5, bendU);
+
+        ctx.save();
+        ctx.globalAlpha *= fadeOut;
+        ctx.translate(px, py);
+        ctx.rotate(rot);
+        ctx.scale(1, lerp(1, 0.16, squashU));
+        ctx.fillStyle = bendU > 0.25 ? _lerpColorHex(colors[0], colors[colors.length - 1], frac) : inkColor;
+        ctx.fillText(chars[i], 0, 0);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // Phase 2 & 3: Luminous orbital ring + angular whip-in heroText -> fly-through exit
+    let ringScale = 1;
+    let heroAlpha = 0;
+    const ringStart = smooth(0.18, 0.48, p);
+    const flyThroughU = Math.pow(invLerp(0.72, 1.0, p), 1.85);
+    if (ringStart > 0.005) {
+      ringScale = lerp(0.92, 1.0, ringStart) * Math.pow(5.5, flyThroughU);
+      const ringR = radius * ringScale;
+      const sweepAng = lerp(Math.PI * 0.65, Math.PI * 2.02, smooth(0.18, 0.64, p));
+      const spinRot = -Math.PI * 0.85 - p * Math.PI * 2.1;
+      const ringFade = (1 - smooth(0.86, 1.0, p));
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(spinRot);
+      const g = _makeMultiStopGradient(ctx, -ringR, 0, ringR, 0, colors);
+
+      // Soft outer halo bloom
+      ctx.globalAlpha = alpha * ringFade * 0.28;
+      ctx.strokeStyle = g;
+      ctx.lineWidth = (10 + ringStart * 8) * Math.min(2.2, ringScale);
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, 0, sweepAng);
+      ctx.stroke();
+
+      // Primary neon rim
+      ctx.globalAlpha = alpha * ringFade * 0.95;
+      ctx.strokeStyle = g;
+      ctx.lineWidth = 3.2 * Math.min(2.0, ringScale);
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, 0, sweepAng);
+      ctx.stroke();
+
+      // Hot white core highlight on leading half
+      ctx.globalAlpha = alpha * ringFade * 0.55;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, sweepAng * 0.55, sweepAng);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Hero text spins in with angular chromatic echoes, holds razor-sharp, then exits cleanly
+    if (p >= 0.28 && heroText) {
+      const spinU = easeOutQuint(invLerp(0.28, 0.56, p));
+      const ang = lerp(-Math.PI * 0.52, 0, spinU);
+      const angVel = (1 - spinU) * 1.0; // strongest right at entry
+      heroAlpha = smooth(0.28, 0.36, p) * (1 - smooth(0.82, 0.96, p));
+      const exitScale = lerp(0.76, 1.0, spinU) * (1 + flyThroughU * 0.45);
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(exitScale, exitScale);
+      ctx.font = heroFont;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      // Angular velocity chromatic echoes (fade to 0 as spin settles!)
+      if (angVel > 0.02) {
+        const echoes = 4;
+        for (let e = echoes; e >= 1; e--) {
+          const ea = ang - e * 0.11 * angVel;
+          ctx.save();
+          ctx.rotate(ea);
+          ctx.globalAlpha = alpha * heroAlpha * (0.34 / e) * angVel;
+          ctx.fillStyle = e % 2 === 0 ? colors[0] : colors[colors.length - 1];
+          ctx.fillText(heroText, 0, 0);
+          ctx.restore();
+        }
+      }
+
+      // Main sharp settled hero text
+      ctx.rotate(ang);
+      ctx.globalAlpha = alpha * heroAlpha;
+      ctx.fillStyle = inkColor;
+      ctx.fillText(heroText, 0, 0);
+      ctx.restore();
+    }
+
+    ctx.restore();
+    const phase = p < 0.34 ? 'bend' : (p < 0.74 ? 'halo' : 'flythrough');
+    return { phase, ringScale, heroAlpha };
+  }
+
+  /**
+   * Velocity-Coupled RGB Chromatic Echo Text (CFDirector.Text.drawChromaticText).
+   * Renders 100% razor-sharp ink when stationary; emits directional dual-channel chromatic echoes
+   * strictly proportional to instantaneous velocity (vx, vy) above `threshold`.
+   */
+  function drawChromaticText(ctx, text, x, y, vx = 0, vy = 0, {
+    font = '600 64px "Plus Jakarta Sans", "Noto Sans SC", sans-serif',
+    color = '#14161c',
+    echoA = '#4e86f7',
+    echoB = '#d96570',
+    threshold = 120,
+    maxSpeed = 1600,
+    maxOffsetPx = 16,
+    echoes = 3,
+    align = 'center',
+    baseline = 'middle',
+    alpha = 1
+  } = {}) {
+    if (alpha <= 0.002 || !text) return { intensity: 0 };
+    const spd = Math.hypot(vx, vy);
+    const k = spd <= threshold ? 0 : clamp((spd - threshold) / Math.max(1, maxSpeed - threshold), 0, 1);
+
+    ctx.save();
+    ctx.font = font;
+    ctx.textAlign = align;
+    ctx.textBaseline = baseline;
+
+    if (k > 0.01 && spd > 1e-4) {
+      const dx = -vx / spd;
+      const dy = -vy / spd;
+      const perpX = -dy, perpY = dx;
+      for (let e = echoes; e >= 1; e--) {
+        const frac = e / echoes;
+        const dist = maxOffsetPx * k * frac;
+        const ea = alpha * (0.34 / e) * k;
+        ctx.globalAlpha = ea;
+        ctx.fillStyle = echoA;
+        ctx.fillText(text, x + dx * dist + perpX * 1.4 * k, y + dy * dist + perpY * 1.4 * k);
+        ctx.fillStyle = echoB;
+        ctx.fillText(text, x + dx * dist * 0.72 - perpX * 1.6 * k, y + dy * dist * 0.72 - perpY * 1.6 * k);
+      }
+    }
+
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y);
+    ctx.restore();
+    return { intensity: k };
+  }
+
+  /**
+   * Iridescent / Dual-Tone Soft-Feathered Stream Reveal (CFDirector.Text.drawStreamReveal).
+   * Replaces harsh typewriter cuts with a fluid left-to-right feathered mask whose leading edge
+   * glows with brand gradient colors before settling into clean primary ink.
+   */
+  function drawStreamReveal(ctx, linesInput, x, y, u, {
+    font = '500 32px "Plus Jakarta Sans", "Noto Sans SC", sans-serif',
+    lineHeight = 46,
+    inkColor = '#14161c',
+    accentColors = ['#4e86f7', '#9b72cb', '#d96570'],
+    glintWidth = 140,
+    align = 'left',
+    baseline = 'top',
+    alpha = 1
+  } = {}) {
+    const p = clamp(u, 0, 1);
+    const lines = Array.isArray(linesInput) ? linesInput : String(linesInput || '').split('\n');
+    if (alpha <= 0.002 || p <= 0.001 || !lines.length) return { progress: 0 };
+
+    ctx.save();
+    ctx.font = font;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = baseline;
+
+    const widths = lines.map(l => Math.max(1, _measureWidth(ctx, l, 32)));
+    const totalW = widths.reduce((a, b) => a + b, 0);
+    const cursorTotal = p * (totalW + glintWidth);
+
+    let accum = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const lw = widths[i];
+      const ly = y + i * lineHeight;
+      const lx = align === 'center' ? x - lw * 0.5 : (align === 'right' ? x - lw : x);
+      const localFront = cursorTotal - accum;
+      accum += lw;
+
+      if (localFront <= 0) continue;
+
+      if (localFront >= lw + glintWidth) {
+        // Fully settled line: crisp solid primary ink
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = inkColor;
+        ctx.fillText(line, lx, ly);
+      } else {
+        // Active streaming line: settled ink -> brand gradient front -> feathered alpha vanish
+        const frontX = lx + localFront;
+        const settledEnd = Math.max(lx, frontX - glintWidth);
+        const g = ctx.createLinearGradient(settledEnd - 8, ly, frontX, ly);
+        g.addColorStop(0, inkColor);
+        const cList = (Array.isArray(accentColors) && accentColors.length) ? accentColors : ['#4e86f7', '#d96570'];
+        g.addColorStop(0.28, cList[0]);
+        g.addColorStop(0.62, cList[cList.length - 1]);
+        g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(lx - 8, ly - lineHeight * 0.6, Math.max(0, localFront + 12), lineHeight * 1.8);
+        ctx.clip();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = g;
+        ctx.fillText(line, lx, ly);
+        ctx.restore();
+      }
+    }
+
+    ctx.restore();
+    return { progress: p, linesCount: lines.length };
+  }
+
+  /**
+   * 5 Reusable Launch-Grade Semantic Kinetic Phrases (CFDirector.Text.drawKineticPhrase).
+   * Modes: 'wave' | 'selectBox' | 'puzzleSwap' | 'elasticStretch' | 'codeCompile'
+   */
+  function drawKineticPhrase(ctx, {
+    mode = 'wave',
+    text = '',
+    fromText = '',
+    toText = '',
+    prefix = '',
+    highlight = '',
+    stretchChar = 'o',
+    maxCopies = 14,
+    x = 960,
+    y = 540,
+    u = 0.5,
+    font = '500 68px "Plus Jakarta Sans", "Noto Sans SC", sans-serif',
+    fontSize = 68,
+    inkColor = '#14161c',
+    highlightInk = '#ffffff',
+    accentColors = ['#4e86f7', '#9b72cb', '#d96570'],
+    letterSpacing = 0,
+    seed = 2026056,
+    alpha = 1
+  } = {}) {
+    const p = clamp(u, 0, 1);
+    if (alpha <= 0.002) return { mode, u: p };
+
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    ctx.font = font;
+    ctx.textBaseline = 'middle';
+
+    if (mode === 'wave') {
+      const chars = Array.from(text || '');
+      const widths = chars.map(ch => _measureWidth(ctx, ch, fontSize));
+      const totalW = widths.reduce((a, b) => a + b, 0) + Math.max(0, chars.length - 1) * letterSpacing;
+      let cx0 = x - totalW * 0.5;
+      const decay = 1 - smooth(0.45, 0.95, p);
+      for (let i = 0; i < chars.length; i++) {
+        const phase = p * Math.PI * 4.5 - i * 0.52;
+        const dy = Math.sin(phase) * 18 * decay;
+        const vy = Math.cos(phase) * 18 * Math.PI * 4.5 * decay * 14;
+        const chX = cx0 + widths[i] * 0.5;
+        drawChromaticText(ctx, chars[i], chX, y + dy, 0, vy, {
+          font, color: inkColor, echoA: accentColors[0], echoB: accentColors[accentColors.length - 1],
+          threshold: 140, maxSpeed: 1800, maxOffsetPx: 10, echoes: 2, align: 'center', baseline: 'middle', alpha
+        });
+        cx0 += widths[i] + letterSpacing;
+      }
+      ctx.restore();
+      return { mode, u: p, totalW };
+    }
+
+    if (mode === 'selectBox') {
+      const full = prefix + highlight;
+      const typeU = invLerp(0.0, 0.44, p);
+      const shownCount = Math.max(0, Math.round(Array.from(full).length * typeU));
+      const shownFull = Array.from(full).slice(0, shownCount).join('');
+      const wPre = _measureWidth(ctx, prefix, fontSize);
+      const wHi = _measureWidth(ctx, highlight, fontSize);
+      const totalW = wPre + wHi;
+      const leftX = x - totalW * 0.5;
+
+      // Selection box sweeps across `highlight` in mid phase (0.46..0.78), retracts in 0.80..0.94
+      const boxIn = easeOutExpo(invLerp(0.46, 0.64, p));
+      const boxOut = 1 - smooth(0.80, 0.94, p);
+      const boxVis = boxIn * boxOut;
+
+      if (boxVis > 0.01 && wHi > 1) {
+        const bx = leftX + wPre - 6;
+        const bw = (wHi + 12) * boxIn;
+        const bh = fontSize * 1.18;
+        ctx.save();
+        ctx.globalAlpha = alpha * boxOut;
+        ctx.fillStyle = _makeMultiStopGradient(ctx, bx, y, bx + wHi + 12, y, accentColors);
+        _roundedRectPath(ctx, bx, y - bh * 0.5, bw, bh, 4);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.textAlign = 'left';
+      if (typeU < 1) {
+        ctx.fillStyle = p < 0.38 ? _makeMultiStopGradient(ctx, leftX, y, leftX + totalW, y, accentColors) : inkColor;
+        ctx.fillText(shownFull, leftX, y);
+        // Crisp typing caret
+        const cw = _measureWidth(ctx, shownFull, fontSize);
+        ctx.fillStyle = accentColors[0];
+        ctx.fillRect(leftX + cw + 3, y - fontSize * 0.52, 3, fontSize * 1.04);
+      } else {
+        ctx.fillStyle = inkColor;
+        ctx.fillText(prefix, leftX, y);
+        ctx.fillStyle = boxVis > 0.45 ? highlightInk : inkColor;
+        ctx.fillText(highlight, leftX + wPre, y);
+      }
+      ctx.restore();
+      return { mode, u: p, selected: boxVis > 0.45 };
+    }
+
+    if (mode === 'puzzleSwap') {
+      const aChars = Array.from(fromText || text || '');
+      const bChars = Array.from(toText || text || '');
+      const swapMid = 0.42;
+      const isSecond = p >= swapMid;
+      const chars = isSecond ? bChars : aChars;
+      const rng = mulberry32(seed + (isSecond ? 7919 : 0));
+
+      const widths = chars.map(ch => _measureWidth(ctx, ch, fontSize));
+      const totalW = widths.reduce((a, b) => a + b, 0) + Math.max(0, chars.length - 1) * letterSpacing;
+      let cx0 = x - totalW * 0.5;
+      const lastKeyIdx = Math.max(0, Math.floor(chars.length * 0.62)); // signature final-piece snap
+
+      for (let i = 0; i < chars.length; i++) {
+        const homeX = cx0 + widths[i] * 0.5;
+        cx0 += widths[i] + letterSpacing;
+        if (chars[i] === ' ') continue;
+
+        const randX = (rng() - 0.5) * 420;
+        const randY = (rng() - 0.5) * 280;
+        const stagger = (i === lastKeyIdx && isSecond) ? 0.14 : (rng() * 0.16);
+
+        let kDisp = 0, vx = 0, vy = 0;
+        if (!isSecond) {
+          // Scatter outward with staggered release
+          const lu = easeInCubic(invLerp(stagger * 0.8, swapMid, p));
+          kDisp = lu;
+          vx = randX * lu * 6;
+          vy = randY * lu * 6;
+        } else {
+          // Magnetic snap back to clean baseline (signature final character drops last!)
+          const lu = easeOutQuint(invLerp(swapMid + stagger * 0.5, 0.88 + (i === lastKeyIdx ? 0.10 : 0), p));
+          kDisp = 1 - lu;
+          vx = -randX * kDisp * 8;
+          vy = -randY * kDisp * 8;
+        }
+
+        drawChromaticText(ctx, chars[i], homeX + randX * kDisp, y + randY * kDisp, vx, vy, {
+          font, color: inkColor, echoA: accentColors[0], echoB: accentColors[accentColors.length - 1],
+          threshold: 110, maxSpeed: 1800, maxOffsetPx: 14, echoes: 3, align: 'center', baseline: 'middle', alpha
+        });
+      }
+      ctx.restore();
+      return { mode, u: p, swapped: isSecond };
+    }
+
+    if (mode === 'elasticStretch') {
+      const src = text || 'And more';
+      const idx = src.lastIndexOf(stretchChar);
+      const growU = easeInCubic(invLerp(0.18, 0.85, p));
+      const copies = Math.max(1, Math.round(lerp(1, maxCopies, growU)));
+      const expanded = idx >= 0
+        ? src.slice(0, idx) + stretchChar.repeat(copies) + src.slice(idx + 1)
+        : src;
+      const shiftX = -easeInCubic(invLerp(0.45, 1.0, p)) * 1250;
+      const vx = -growU * 2200;
+
+      // Render trailing color filament when stretching rapidly
+      if (growU > 0.1) {
+        const wExp = _measureWidth(ctx, expanded, fontSize);
+        ctx.save();
+        ctx.globalAlpha = alpha * growU * 0.35;
+        ctx.fillStyle = _makeMultiStopGradient(ctx, x + shiftX - wExp * 0.5, y, x + shiftX + wExp * 0.5, y, accentColors);
+        ctx.fillRect(x + shiftX - wExp * 0.5, y - fontSize * 0.18, wExp, fontSize * 0.36);
+        ctx.restore();
+      }
+
+      drawChromaticText(ctx, expanded, x + shiftX, y, vx, 0, {
+        font, color: inkColor, echoA: accentColors[0], echoB: accentColors[accentColors.length - 1],
+        threshold: 90, maxSpeed: 1800, maxOffsetPx: 20, echoes: 3, align: 'center', baseline: 'middle', alpha
+      });
+      ctx.restore();
+      return { mode, u: p, copies, shiftX, expanded };
+    }
+
+    // mode === 'codeCompile': bracket/syntax parse reveal + blinking terminal underscore
+    const target = text || 'coding';
+    const compileU = invLerp(0.0, 0.58, p);
+    const chars = Array.from(target);
+    let shown = '';
+    if (compileU < 0.32) {
+      shown = '[ ' + chars.slice(0, Math.max(1, Math.ceil(chars.length * (compileU / 0.32)))).join('') + '_';
+    } else if (compileU < 0.65) {
+      const k = Math.max(2, Math.floor(chars.length * 0.55));
+      shown = chars.slice(0, k).join('') + '(' + chars.slice(k, k + 2).join(' ') + '_)';
+    } else {
+      const blink = Math.floor(p * 12) % 2 === 0;
+      shown = target + (blink && p < 0.88 ? ' _' : '');
+    }
+    ctx.textAlign = 'center';
+    ctx.fillStyle = inkColor;
+    ctx.fillText(shown, x, y);
+    ctx.restore();
+    return { mode, u: p, shown };
+  }
+
+  // =========================================================================
+  // PURE-MATH 3D PRODUCT UI STAGE, AURORA BORDER & SPATIAL MATRIX (CFDirector.Stage3D)
+  // =========================================================================
+
+  /**
+   * 1-2px Animated Aurora Hairline Border (CFDirector.Stage3D.drawAuroraBorder).
+   * Smoothly travels around any rounded rectangle perimeter with a luminous dual-tone glow;
+   * set `sweepRatio < 1` (e.g. 0.42) to create a roving focus spotlight around active UI cards!
+   */
+  function drawAuroraBorder(ctx, x, y, w, h, radius = 16, t = 0, {
+    colors = ['#4e86f7', '#9b72cb', '#d96570'],
+    lineWidth = 2.0,
+    glowWidth = 8.0,
+    speed = 0.55,
+    sweepRatio = 1.0,
+    alpha = 1
+  } = {}) {
+    if (alpha <= 0.002) return;
+    const cx = x + w * 0.5, cy = y + h * 0.5;
+    const ang = t * speed * Math.PI * 2;
+    const diag = Math.hypot(w, h) * 0.55;
+    const gx0 = cx + Math.cos(ang) * diag, gy0 = cy + Math.sin(ang) * diag;
+    const gx1 = cx - Math.cos(ang) * diag, gy1 = cy - Math.sin(ang) * diag;
+    const grad = _makeMultiStopGradient(ctx, gx0, gy0, gx1, gy1, colors);
+
+    const perim = 2 * (w + h);
+    const useDash = sweepRatio > 0.05 && sweepRatio < 0.99 && typeof ctx.setLineDash === 'function';
+
+    ctx.save();
+    if (useDash) {
+      const seg = perim * clamp(sweepRatio, 0.08, 0.98);
+      ctx.setLineDash([seg, perim - seg]);
+      ctx.lineDashOffset = -(t * speed * perim);
+    }
+
+    // Soft outer aurora bloom
+    ctx.globalAlpha = alpha * 0.28;
+    _roundedRectPath(ctx, x, y, w, h, radius);
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = glowWidth;
+    ctx.stroke();
+
+    // Razor-sharp 1-2px aurora hairline
+    ctx.globalAlpha = alpha;
+    _roundedRectPath(ctx, x, y, w, h, radius);
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+
+    if (useDash) ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  /**
+   * 3-Beat Hollywood Product UI Camera Rig (CFDirector.Stage3D.obliqueUITour).
+   * Beat 1 (0..0.38): Oblique macro dive onto top-left hero anchor
+   * Beat 2 (0.38..0.72): Smooth reading-vector glide across content/cards
+   * Beat 3 (0.72..1.00): Hero pullback & straighten (yaw/pitch/roll -> 0) for full-UI lock
+   */
+  function obliqueUITour(t, {
+    tStart = 0,
+    tEnd = 4.0,
+    yaw0 = -0.34,
+    pitch0 = 0.22,
+    roll0 = -0.08,
+    zoom0 = 1.65,
+    zoomMid = 1.32,
+    zoomHero = 0.86,
+    cardCount = 4
+  } = {}) {
+    const u = invLerp(tStart, tEnd, t);
+    let yaw, pitch, roll, zoom, panX, panY;
+    if (u < 0.36) {
+      const k = easeOutQuint(u / 0.36);
+      yaw = lerp(yaw0 * 1.15, yaw0, k);
+      pitch = lerp(pitch0 * 1.15, pitch0, k);
+      roll = lerp(roll0 * 1.2, roll0, k);
+      zoom = lerpZoom(zoom0 * 1.12, zoom0, k);
+      panX = lerp(240, 150, k);
+      panY = lerp(160, 85, k);
+    } else if (u < 0.72) {
+      const k = easeInOutCubic((u - 0.36) / 0.36);
+      yaw = lerp(yaw0, yaw0 * 0.52, k);
+      pitch = lerp(pitch0, pitch0 * 0.55, k);
+      roll = lerp(roll0, roll0 * 0.35, k);
+      zoom = lerpZoom(zoom0, zoomMid, k);
+      panX = lerp(150, -90, k);
+      panY = lerp(85, -30, k);
+    } else {
+      const k = easeOutQuint((u - 0.72) / 0.28);
+      yaw = lerp(yaw0 * 0.52, 0, k);
+      pitch = lerp(pitch0 * 0.55, 0, k);
+      roll = lerp(roll0 * 0.35, 0, k);
+      zoom = lerpZoom(zoomMid, zoomHero, k);
+      panX = lerp(-90, 0, k);
+      panY = lerp(-30, 0, k);
+    }
+    const focusCardIdx = u < 0.76
+      ? Math.min(cardCount - 1, Math.floor(clamp(u / 0.72, 0, 0.999) * cardCount))
+      : -1;
+    return { u, yaw, pitch, roll, zoom, panX, panY, focusCardIdx };
+  }
+
+  /**
+   * Dual-Axis 3D Phone Roll -> 68deg Tabletop Laydown + Horizon-Sunrise Text Handoff.
+   */
+  function phoneTabletopHandoff(t, { tStart = 0, tEnd = 1.6 } = {}) {
+    const u = invLerp(tStart, tEnd, t);
+    const flipU = easeInOutCubic(invLerp(0.0, 0.58, u));
+    const exitU = easeInCubic(invLerp(0.55, 1.0, u));
+    const textU = easeOutQuint(invLerp(0.38, 0.92, u));
+    return {
+      u,
+      phoneYaw: Math.sin(flipU * Math.PI) * 0.52,
+      phonePitch: lerp(0, 1.18, flipU), // ~68 degrees tabletop tilt
+      phoneY: lerp(0, 560, exitU),
+      phoneAlpha: 1 - smooth(0.84, 1.0, u),
+      horizonTextY: lerp(-90, 0, textU),
+      horizonTextAlpha: smooth(0.35, 0.65, u),
+      horizonTextScale: lerp(0.82, 1.0, textU)
+    };
+  }
+
+  /**
+   * Pure-Math Zero-Blur 3D UI Window / Smartphone Mockup Stage (CFDirector.Stage3D.drawUIFrame3D).
+   * Projects a crisp Web window or narrow-bezel phone frame with real perspective foreshortening
+   * (via pure-math 3D projection — zero Chromium DOM 3D raster blur & zero plastic WebGL!),
+   * optional 1px flowing aurora border, and roving multi-card spotlight sweep.
+   */
+  function drawUIFrame3D(ctx, {
+    kind = 'web', // 'web' | 'phone'
+    cx = 960,
+    cy = 540,
+    w = 1120,
+    h = 680,
+    yaw = -0.22,
+    pitch = 0.14,
+    roll = 0,
+    fov = 1400,
+    dark = false,
+    t = 0,
+    radius = 22,
+    auroraColors = ['#4e86f7', '#9b72cb', '#d96570'],
+    auroraBorder = true,
+    title = 'Workspace',
+    greeting = 'Hello, Creator.',
+    subGreeting = 'How can we accelerate today?',
+    cards = null,
+    focusCardIdx = -1,
+    drawContent = null,
+    alpha = 1
+  } = {}) {
+    if (alpha <= 0.002) return null;
+    const fw = kind === 'phone' ? Math.min(w, 410) : w;
+    const fh = kind === 'phone' ? Math.max(h, 820) : h;
+    const hw = fw * 0.5, hh = fh * 0.5;
+
+    // Project 4 frame corners in true 3D perspective for accurate tilt + foreshortening
+    const tl = project3D(-hw, -hh, 0, { yaw, pitch, roll, fov, cx, cy });
+    const tr = project3D(hw, -hh, 0, { yaw, pitch, roll, fov, cx, cy });
+    const br = project3D(hw, hh, 0, { yaw, pitch, roll, fov, cx, cy });
+    const bl = project3D(-hw, hh, 0, { yaw, pitch, roll, fov, cx, cy });
+
+    // Compute best-fit affine Jacobian at center so crisp vector text/cards sit cleanly on the tilted plane
+    const c0 = project3D(0, 0, 0, { yaw, pitch, roll, fov, cx, cy });
+    const px = project3D(100, 0, 0, { yaw, pitch, roll, fov, cx, cy });
+    const py = project3D(0, 100, 0, { yaw, pitch, roll, fov, cx, cy });
+    const a = (px.x - c0.x) / 100, b = (px.y - c0.y) / 100;
+    const c = (py.x - c0.x) / 100, d = (py.y - c0.y) / 100;
+
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+
+    // Soft elevated studio shadow underneath the 3D frame
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(tl.x, tl.y + 24);
+    ctx.lineTo(tr.x, tr.y + 24);
+    ctx.lineTo(br.x, br.y + 32);
+    ctx.lineTo(bl.x, bl.y + 32);
+    ctx.closePath();
+    ctx.fillStyle = dark ? 'rgba(0, 0, 0, 0.55)' : 'rgba(30, 40, 72, 0.10)';
+    ctx.fill();
+    ctx.restore();
+
+    // Transform into tilted local frame space centered at (0, 0)
+    if (typeof ctx.transform === 'function') {
+      ctx.translate(c0.x, c0.y);
+      ctx.transform(a, b, c, d, 0, 0);
+    } else {
+      ctx.translate(cx, cy);
+      ctx.scale(Math.max(0.15, Math.cos(yaw)), Math.max(0.15, Math.cos(pitch)));
+    }
+
+    const bg = dark ? '#121212' : '#ffffff';
+    const cardBg = dark ? '#1f2024' : '#f4f6fb';
+    const ink = dark ? '#f4f5f8' : '#14161c';
+    const mute = dark ? 'rgba(244, 245, 248, 0.56)' : 'rgba(20, 22, 28, 0.52)';
+
+    // Outer bezel for phone vs crisp glass sheet for web
+    if (kind === 'phone') {
+      _roundedRectPath(ctx, -hw - 12, -hh - 12, fw + 24, fh + 24, radius + 10);
+      ctx.fillStyle = '#0c0d10';
+      ctx.fill();
+    }
+
+    _roundedRectPath(ctx, -hw, -hh, fw, fh, radius);
+    ctx.fillStyle = bg;
+    ctx.fill();
+
+    // Clip interior UI cleanly inside rounded surface
+    ctx.save();
+    _roundedRectPath(ctx, -hw, -hh, fw, fh, radius);
+    ctx.clip();
+
+    if (typeof drawContent === 'function') {
+      drawContent(ctx, -hw, -hh, fw, fh);
+    } else {
+      // Built-in clean minimal Chrome + Greeting + Optional Cards
+      if (kind === 'phone') {
+        // Status bar & center punch-hole camera
+        ctx.fillStyle = ink;
+        ctx.font = '600 18px "Plus Jakarta Sans", sans-serif';
+        ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText('9:30', -hw + 28, -hh + 30);
+        ctx.beginPath(); ctx.arc(0, -hh + 30, 9, 0, Math.PI * 2); ctx.fill();
+      } else {
+        // Subtle sidebar + header wordmark
+        ctx.fillStyle = dark ? '#18191d' : '#f6f7fb';
+        ctx.fillRect(-hw, -hh, 68, fh);
+        ctx.fillStyle = mute;
+        ctx.font = '600 22px "Plus Jakarta Sans", "Noto Sans SC", sans-serif';
+        ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+        ctx.fillText(title, -hw + 96, -hh + 42);
+      }
+
+      const gx = kind === 'phone' ? -hw + 32 : -hw + 148;
+      const gy = kind === 'phone' ? -hh + 118 : -hh + 150;
+      const gSize = kind === 'phone' ? 40 : 54;
+      ctx.font = `600 ${gSize}px "Plus Jakarta Sans", "Noto Sans SC", sans-serif`;
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = _makeMultiStopGradient(ctx, gx, gy, gx + 360, gy, auroraColors);
+      ctx.fillText(greeting, gx, gy);
+
+      if (subGreeting) {
+        ctx.font = `500 ${Math.round(gSize * 0.72)}px "Plus Jakarta Sans", "Noto Sans SC", sans-serif`;
+        ctx.fillStyle = mute;
+        ctx.fillText(subGreeting, gx, gy + gSize * 1.15);
+      }
+
+      // Render structured cards with optional roving aurora spotlight on focusCardIdx
+      if (Array.isArray(cards) && cards.length) {
+        const cols = kind === 'phone' ? 2 : Math.min(4, cards.length);
+        const padX = kind === 'phone' ? 24 : 148;
+        const gap = 16;
+        const cw = (fw - padX * (kind === 'phone' ? 2 : 1.45) - gap * (cols - 1)) / cols;
+        const ch = kind === 'phone' ? 160 : 196;
+        const cy0 = gy + gSize * 1.8;
+
+        for (let i = 0; i < cards.length; i++) {
+          const col = i % cols, row = Math.floor(i / cols);
+          const xCard = (kind === 'phone' ? -hw + padX : gx) + col * (cw + gap);
+          const yCard = cy0 + row * (ch + gap);
+          const isFocus = (focusCardIdx === i);
+
+          ctx.save();
+          if (focusCardIdx >= 0 && !isFocus) ctx.globalAlpha *= dark ? 0.36 : 0.62;
+          _roundedRectPath(ctx, xCard, yCard, cw, ch, 14);
+          ctx.fillStyle = cardBg;
+          ctx.fill();
+
+          ctx.fillStyle = ink;
+          ctx.font = '500 18px "Plus Jakarta Sans", "Noto Sans SC", sans-serif';
+          ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+          const lbl = typeof cards[i] === 'string' ? cards[i] : (cards[i].title || '');
+          ctx.fillText(lbl, xCard + 18, yCard + 22);
+
+          if (isFocus && auroraBorder) {
+            drawAuroraBorder(ctx, xCard, yCard, cw, ch, 14, t, {
+              colors: auroraColors, lineWidth: 2.2, glowWidth: 9, speed: 0.72, sweepRatio: 0.48, alpha: 1
+            });
+          }
+          ctx.restore();
+        }
+      }
+    }
+    ctx.restore();
+
+    // Crisp 1-2px outer flowing aurora hairline border
+    if (auroraBorder && kind !== 'phone') {
+      drawAuroraBorder(ctx, -hw, -hh, fw, fh, radius, t, {
+        colors: auroraColors, lineWidth: dark ? 1.8 : 1.5, glowWidth: dark ? 10 : 6, speed: 0.36, sweepRatio: 1.0, alpha: 0.92
+      });
+    }
+
+    ctx.restore();
+    return { tl, tr, br, bl, center: c0 };
+  }
+
+  /**
+   * 3D Cylindrical Panoramic Scrolling Text Wall (CFDirector.Stage3D.drawCylinderTextWall).
+   * Rows wrap along an inward-curving cylinder with horizontal foreshortening & edge softening,
+   * while the center focal hero text locks razor-sharp dead-center.
+   */
+  function drawCylinderTextWall(ctx, cx, cy, t, {
+    text = "It's everything",
+    rows = 5,
+    cols = 4,
+    rowSpacing = 126,
+    cylinderR = 960,
+    gapPx = null,
+    speed = 0.48,
+    font = '500 84px "Plus Jakarta Sans", "Noto Sans SC", sans-serif',
+    heroColor = '#14161c',
+    accentColors = ['#4e86f7', '#9b72cb', '#d96570'],
+    alpha = 1
+  } = {}) {
+    if (alpha <= 0.002) return;
+    const midRow = Math.floor(rows / 2);
+
+    ctx.save();
+    ctx.font = font;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // Auto-compute non-overlapping angular stride from measured text width
+    const textW = Math.max(120, _measureWidth(ctx, text, 84));
+    const padPx = gapPx != null ? gapPx : Math.max(84, textW * 0.18);
+    const stepRad = Math.max(0.42, (textW + padPx) / Math.max(300, cylinderR));
+    const centerGuard = stepRad * 0.88;
+
+    for (let r = 0; r < rows; r++) {
+      const dr = r - midRow;
+      const y = cy + dr * rowSpacing;
+      const dir = r % 2 === 0 ? 1 : -1;
+      const rawPhase = (t * speed * dir + r * 0.42);
+      const wrapped = ((rawPhase % stepRad) + stepRad) % stepRad;
+
+      for (let c = -cols; c <= cols; c++) {
+        const theta = c * stepRad + wrapped - stepRad * 0.5;
+        if (Math.abs(theta) > 1.42) continue;
+        // Keep a clean breathing corridor around the locked center hero headline
+        if (r === midRow && Math.abs(theta) < centerGuard) continue;
+
+        const cosT = Math.cos(theta);
+        const sinT = Math.sin(theta);
+        const px = cx + sinT * cylinderR;
+        const curveY = y + dr * (1 - cosT) * 34;
+        const scaleX = Math.max(0.18, cosT);
+        const scaleY = lerp(0.86, 1.0, cosT);
+        const edgeFade = smooth(0.18, 0.86, cosT) * (r === midRow ? 0.58 : 0.80);
+
+        ctx.save();
+        ctx.translate(px, curveY);
+        ctx.scale(scaleX, scaleY);
+        ctx.globalAlpha = alpha * edgeFade;
+        ctx.fillStyle = _makeMultiStopGradient(ctx, -textW * 0.5, 0, textW * 0.5, 0, accentColors);
+        ctx.fillText(text, 0, 0);
+        ctx.restore();
+      }
+    }
+
+    // Center locked focal hero headline
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = heroColor;
+    ctx.fillText(text, cx, cy);
+    ctx.restore();
+  }
+
+  /**
+   * 3D Tilted Elliptical Orbital Icons / Ecosystem Badges (CFDirector.Stage3D.drawOrbitalIcons).
+   * Sorts items back-to-front by true 3D Z depth; foreground items scale up with soft bokeh halo.
+   */
+  function drawOrbitalIcons(ctx, cx, cy, t, items, {
+    radiusX = 390,
+    radiusZ = 340,
+    tiltX = 0.42,
+    tiltZ = -0.14,
+    fov = 1150,
+    speed = 0.65,
+    badgeRadius = 38,
+    alpha = 1
+  } = {}) {
+    if (alpha <= 0.002 || !Array.isArray(items) || !items.length) return [];
+
+    const projected = items.map((item, idx) => {
+      const ang = (idx / items.length) * Math.PI * 2 + t * speed;
+      const lx = Math.cos(ang) * radiusX;
+      const lz = Math.sin(ang) * radiusZ;
+      const pr = project3D(lx, 0, lz, { yaw: 0, pitch: tiltX, roll: tiltZ, fov, cx, cy });
+      return { item, idx, pr };
+    });
+
+    // Painter's algorithm: draw farthest back-to-front
+    projected.sort((a, b) => a.pr.z - b.pr.z);
+
+    ctx.save();
+    for (let i = 0; i < projected.length; i++) {
+      const { item, pr } = projected[i];
+      const depthNorm = clamp((pr.z + radiusZ) / Math.max(1, radiusZ * 2), 0, 1);
+      const r = badgeRadius * pr.scale;
+      // Foreground items approaching lens soften gracefully (optical shallow DoF bokeh without costly filter!)
+      const frontBokeh = smooth(0.76, 1.0, depthNorm);
+
+      ctx.save();
+      ctx.translate(pr.x, pr.y);
+      ctx.globalAlpha = alpha * lerp(0.58, 1.0, smooth(0.0, 0.35, depthNorm)) * lerp(1.0, 0.72, frontBokeh);
+
+      if (frontBokeh > 0.08) {
+        // Multi-pass soft bokeh bloom on close-to-lens foreground badges
+        ctx.save();
+        ctx.globalAlpha *= 0.25 * frontBokeh;
+        ctx.fillStyle = item.color || '#4e86f7';
+        ctx.beginPath(); ctx.arc(0, 0, r * (1.28 + frontBokeh * 0.25), 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+
+      if (typeof item.drawIcon === 'function') {
+        item.drawIcon(ctx, r, depthNorm, frontBokeh);
+      } else {
+        // Default sleek architectural circular badge + crisp glyph/label
+        ctx.fillStyle = item.bg || '#ffffff';
+        ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = item.color || '#4e86f7';
+        ctx.lineWidth = Math.max(1.5, 2.2 * pr.scale);
+        ctx.stroke();
+
+        if (item.label) {
+          ctx.fillStyle = item.color || '#14161c';
+          ctx.font = `700 ${Math.max(11, Math.round(r * 0.62))}px "Plus Jakarta Sans", "Noto Sans SC", sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(item.label, 0, 1);
+        }
+      }
+      ctx.restore();
+    }
+    ctx.restore();
+    return projected;
+  }
+
   const CFDirector = {
-    version: '5.5',
+    version: '5.6',
     Z_PLANES,
     clamp,
     lerp,
@@ -2004,7 +3190,10 @@
       drawTunnelFrames,
       drawOpticalCorridor,
       drawPlaneFlip,
-      drawOcclusionWipe
+      drawOcclusionWipe,
+      drawPageCurl,
+      drawMotifPortal,
+      drawTextToRing
     },
     Text: {
       drawBeamWipeText,
@@ -2013,7 +3202,18 @@
       drawPartingHeadline,
       drawEditorialBlock,
       createRackFocusSprite,
-      drawRackFocusSprite
+      drawRackFocusSprite,
+      drawChromaticText,
+      drawStreamReveal,
+      drawKineticPhrase
+    },
+    Stage3D: {
+      drawAuroraBorder,
+      obliqueUITour,
+      phoneTabletopHandoff,
+      drawUIFrame3D,
+      drawCylinderTextWall,
+      drawOrbitalIcons
     },
     Atmosphere: {
       drawFarGrid,
